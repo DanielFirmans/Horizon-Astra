@@ -250,6 +250,16 @@ pub fn take_launcher_return() -> bool {
     RETURN_TO_LAUNCHER.swap(false, Ordering::AcqRel)
 }
 
+static PHASE_HOOK: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+pub fn set_phase_hook(hook: fn(&str)) {
+    let _ = PHASE_HOOK.set(hook);
+}
+pub fn note_phase(phase: &str) {
+    if let Some(hook) = PHASE_HOOK.get() {
+        hook(phase);
+    }
+}
+
 static CACHE_BUDGET_MIB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static DEVICE_MEMORY_MIB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 pub const DEFAULT_CACHE_BUDGET_MIB: u32 = 80;

@@ -229,6 +229,9 @@ fn android_main(app: AndroidApp) {
     if let Err(error) = diagnostics::initialize(&home, serde_json::json!({})) {
         log::error!("Cannot initialize local diagnostics: {error}");
     }
+    horizon_client::android_runtime::set_phase_hook(|phase| {
+        diagnostics::heartbeat(phase, || serde_json::json!({}));
+    });
     if let Ok(vm) = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) } {
         secure_store::initialize(vm);
     }

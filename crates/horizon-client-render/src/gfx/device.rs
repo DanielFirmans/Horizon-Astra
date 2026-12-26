@@ -255,15 +255,21 @@ fn presenting_line(
 /// Whether an adapter's texture arrays hold the block textures Horizon puts
 /// in one array: the arrays terrain.wgsl binds for them, and the layers per array.
 pub(crate) fn check_layers(adapter: &wgpu::Adapter, layers: u32) -> Result<(u32, u32)> {
+    check_device_layers(adapter, &adapter.limits(), layers)
+}
+pub(crate) fn check_device_layers(
+    adapter: &wgpu::Adapter,
+    limits: &wgpu::Limits,
+    layers: u32,
+) -> Result<(u32, u32)> {
     let info = adapter.get_info();
-    let limits = adapter.limits();
     let max = limits.max_texture_array_layers;
     let gl = info.backend == wgpu::Backend::Gl;
     let requested = adapter_requested_split(&info, requested_split(), layers);
     // A pack past the arrays terrain.wgsl binds takes more, where the GPU samples enough.
     match super::layer_split(max, gl, requested, layers) {
         Ok(split) => Ok((super::SPRITE_ARRAYS, split)),
-        Err(_) if super::sprite_arrays_for(&limits) == super::MORE_SPRITE_ARRAYS => {
+        Err(_) if super::sprite_arrays_for(limits) == super::MORE_SPRITE_ARRAYS => {
             let more = super::MORE_SPRITE_ARRAYS;
             Ok((
                 more,

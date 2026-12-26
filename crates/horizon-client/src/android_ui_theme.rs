@@ -117,6 +117,45 @@ pub fn set_ui_scale_percent(percent: u32) {
     UI_SCALE_PERCENT.store(clamped, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Selectable UI typeface for the Android launcher, Control Hub, and K/M modals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum UiFont {
+    #[default]
+    Minecraft,
+    System,
+}
+impl UiFont {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Minecraft => "Minecraft Font",
+            Self::System => "System Font",
+        }
+    }
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Minecraft => Self::System,
+            Self::System => Self::Minecraft,
+        }
+    }
+}
+
+static UI_FONT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub fn ui_font() -> UiFont {
+    match UI_FONT.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => UiFont::System,
+        _ => UiFont::Minecraft,
+    }
+}
+pub fn set_ui_font(font: UiFont) {
+    let code = match font {
+        UiFont::Minecraft => 0,
+        UiFont::System => 1,
+    };
+    if UI_FONT.swap(code, std::sync::atomic::Ordering::Relaxed) != code {
+        reset_atlas();
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     HorizonLogo,
@@ -154,36 +193,87 @@ pub enum Icon {
 }
 
 struct Fonts {
+    mode: UiFont,
     faces: [FontRef<'static>; 4],
 }
 impl Fonts {
-    fn load() -> Self {
+    fn system_face(paths: &[&str], fallback: &'static [u8]) -> FontRef<'static> {
+        #[cfg(target_os = "android")]
+        for path in paths {
+            if let Ok(bytes) = std::fs::read(path) {
+                let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+                if let Ok(font) = FontRef::try_from_slice(leaked) {
+                    return font;
+                }
+            }
+        }
+        let _ = paths;
+        FontRef::try_from_slice(fallback).expect("bundled font")
+    }
+    fn load(mode: UiFont) -> Self {
         let f = |b: &'static [u8]| FontRef::try_from_slice(b).expect("bundled font");
-        // `horizon_theme::fonts::PIXEL_*` aliases the bundled Monocraft v4.2.1 Minecraft
-        // pixel typeface (SIL OFL 1.1) across Regular, SemiBold, Bold, and Mono faces.
-        Self {
-            faces: [
-                f(horizon_theme::fonts::PIXEL_MEDIUM),
-                f(horizon_theme::fonts::PIXEL_SEMIBOLD),
-                f(horizon_theme::fonts::PIXEL_BOLD),
-                f(horizon_theme::fonts::PIXEL_MEDIUM),
-            ],
+        match mode {
+            UiFont::Minecraft => Self {
+                mode,
+                faces: [
+                    f(horizon_theme::fonts::MINECRAFT_REGULAR),
+                    f(horizon_theme::fonts::MINECRAFT_SEMIBOLD),
+                    f(horizon_theme::fonts::MINECRAFT_BOLD),
+                    f(horizon_theme::fonts::MINECRAFT_REGULAR),
+                ],
+            },
+            UiFont::System => {
+                static SYS: std::sync::OnceLock<[FontRef<'static>; 4]> = std::sync::OnceLock::new();
+                let faces = SYS.get_or_init(|| {
+                    let regular = Self::system_face(
+                        &[
+                            "/system/fonts/Roboto-Regular.ttf",
+                            "/system/fonts/DroidSans.ttf",
+                        ],
+                        horizon_theme::fonts::GOOGLE_SANS_REGULAR,
+                    );
+                    let medium = Self::system_face(
+                        &[
+                            "/system/fonts/Roboto-Medium.ttf",
+                            "/system/fonts/Roboto-Regular.ttf",
+                            "/system/fonts/DroidSans.ttf",
+                        ],
+                        horizon_theme::fonts::GOOGLE_SANS_MEDIUM,
+                    );
+                    let bold = Self::system_face(
+                        &[
+                            "/system/fonts/Roboto-Bold.ttf",
+                            "/system/fonts/DroidSans-Bold.ttf",
+                            "/system/fonts/Roboto-Medium.ttf",
+                        ],
+                        horizon_theme::fonts::GOOGLE_SANS_BOLD,
+                    );
+                    [regular.clone(), medium, bold, regular]
+                });
+                Self {
+                    mode,
+                    faces: faces.clone(),
+                }
+            }
         }
     }
     fn face(&self, f: Face) -> &FontRef<'static> {
         &self.faces[f as usize]
     }
-    /// The ab_glyph scale for an em size in physical pixels, optically calibrated
-    /// for Monocraft's 6x9 Minecraft pixel grid (`units_per_em = 1080`, `ascent = 1200`)
-    /// and snapped to exact 9px grid multiples when within ±1.5px so pixel strokes
-    /// lock 1:1 onto physical screen pixels without subpixel blur.
+    /// The ab_glyph scale for an em size in physical pixels.
+    /// Monocraft snaps to 9px grid multiples; System font scales smoothly.
     fn scale(&self, f: Face, px: f32) -> PxScale {
         let font = self.face(f);
         let upem = font.units_per_em().unwrap_or(1000.0);
-        let mut em_px = (px * 0.88).max(7.0);
-        let nearest_grid = (em_px / 9.0).round() * 9.0;
-        if nearest_grid >= 9.0 && (em_px - nearest_grid).abs() <= 1.5 {
-            em_px = nearest_grid;
+        let mut em_px = match self.mode {
+            UiFont::Minecraft => (px * 0.88).max(7.0),
+            UiFont::System => (px * 0.96).max(8.0),
+        };
+        if self.mode == UiFont::Minecraft {
+            let nearest_grid = (em_px / 9.0).round() * 9.0;
+            if nearest_grid >= 9.0 && (em_px - nearest_grid).abs() <= 1.5 {
+                em_px = nearest_grid;
+            }
         }
         PxScale::from(em_px * font.height_unscaled() / upem)
     }
@@ -226,8 +316,9 @@ fn with_cache<R>(atlas: &HudAtlas, f: impl FnOnce(&mut Cache) -> R) -> R {
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         let id = atlas as *const HudAtlas as usize;
+        let mode = ui_font();
         let cache = c.get_or_insert_with(|| Cache {
-            fonts: Fonts::load(),
+            fonts: Fonts::load(mode),
             entries: HashMap::with_capacity(512),
             images: HashMap::with_capacity(64),
             shelf: (0, 0, 0),
@@ -236,8 +327,9 @@ fn with_cache<R>(atlas: &HudAtlas, f: impl FnOnce(&mut Cache) -> R) -> R {
             glyph_scratch: Vec::with_capacity(128),
             atlas: id,
         });
-        if cache.atlas != id {
+        if cache.atlas != id || cache.fonts.mode != mode {
             cache.atlas = id;
+            cache.fonts = Fonts::load(mode);
             cache.entries.clear();
             cache.images.clear();
             cache.shelf = (0, 0, 0);
@@ -872,11 +964,12 @@ impl Cache {
                         alpha[(y * w + x) as usize] = c;
                     }
                 });
-                // Crisp pixel-font coverage shaping: suppress faint subpixel fringe
-                // while locking solid strokes to full opacity for razor-sharp readability.
-                for a in &mut alpha {
-                    let t = ((*a - 0.16) / 0.54).clamp(0.0, 1.0);
-                    *a = t * t * (3.0 - 2.0 * t);
+                // Crisp pixel-font coverage shaping only for Monocraft; System font keeps smooth AA.
+                if self.fonts.mode == UiFont::Minecraft {
+                    for a in &mut alpha {
+                        let t = ((*a - 0.16) / 0.54).clamp(0.0, 1.0);
+                        *a = t * t * (3.0 - 2.0 * t);
+                    }
                 }
                 Cached {
                     rect: self.upload(atlas, w, h, &alpha),

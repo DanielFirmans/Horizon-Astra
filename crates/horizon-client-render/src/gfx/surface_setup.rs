@@ -504,9 +504,14 @@ pub(crate) fn mobile_compat_limits(adapter_limits: &wgpu::Limits, gl: bool) -> w
     out.max_dynamic_storage_buffers_per_pipeline_layout = base
         .max_dynamic_storage_buffers_per_pipeline_layout
         .min(adapter_limits.max_dynamic_storage_buffers_per_pipeline_layout);
-    out.max_sampled_textures_per_shader_stage = base
-        .max_sampled_textures_per_shader_stage
-        .min(adapter_limits.max_sampled_textures_per_shader_stage);
+    out.max_sampled_textures_per_shader_stage = if gl {
+        base.max_sampled_textures_per_shader_stage
+            .min(adapter_limits.max_sampled_textures_per_shader_stage)
+    } else {
+        base.max_sampled_textures_per_shader_stage
+            .max(32)
+            .min(adapter_limits.max_sampled_textures_per_shader_stage)
+    };
     out.max_samplers_per_shader_stage = base
         .max_samplers_per_shader_stage
         .min(adapter_limits.max_samplers_per_shader_stage);

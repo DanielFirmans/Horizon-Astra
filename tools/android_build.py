@@ -196,7 +196,7 @@ def main():
             raise FileNotFoundError(library)
         shutil.copyfile(library, staging / name)
         run([ndk / 'bin' / ('llvm-strip' + suffix), '--strip-unneeded', staging / name])
-        if args.profile == 'release':
+        if args.profile in ('release', 'fast'):
             save_crash_symbols(library, staging / name, args.abi,
                                ndk / 'bin' / ('llvm-objcopy' + suffix),
                                environment.get('HORIZON_ANDROID_BUILD_COMMIT', 'unknown'))

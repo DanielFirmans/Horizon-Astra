@@ -339,6 +339,7 @@ pub(super) enum Action {
     ChooseRenderScale(crate::display::RenderScale),
     UiScale,
     ChooseUiScale(u32),
+    ToggleUiFont,
     Orientation,
     InputHost,
     ChooseInputHost(crate::catalog::InputHost),
@@ -1624,78 +1625,13 @@ impl Launcher {
                 let narrow_play = content_w < 360.0;
                 let v_gap = if short_h { 8.0 } else { 10.0 };
                 let total_avail_h = (h - card_y - bottom_reserve).clamp(220.0, 560.0);
-                let notice_h = if narrow_play {
-                    88.0
-                } else if compact {
-                    52.0
-                } else {
-                    50.0
-                };
                 let hero_h = if narrow_play {
                     152.0
                 } else {
-                    ((total_avail_h - notice_h - v_gap) * 0.44).clamp(96.0, 140.0)
+                    (total_avail_h * 0.44).clamp(108.0, 152.0)
                 };
-                let notice_y = card_y + hero_h + v_gap;
-                let bento_y = notice_y + notice_h + v_gap;
-                let bento_h = (total_avail_h - hero_h - notice_h - v_gap * 2.0).max(94.0);
-
-                // Mandatory Archive & Migration Notice: Horizon Android -> Diamond Launcher + Discord CTA
-                ui.rounded(content_x, notice_y, content_w, notice_h, 8.0, mc_diamond_soft());
-                ui.stroke_rounded(content_x, notice_y, content_w, notice_h, 8.0, 2.0, mc_diamond_accent());
-                let (disc_r, text_w) = if narrow_play {
-                    (
-                        [content_x + 12.0, notice_y + 42.0, (content_w - 24.0).max(96.0), 38.0],
-                        (content_w - 24.0).max(80.0),
-                    )
-                } else {
-                    let disc_w = (content_w * 0.30).clamp(112.0, 140.0);
-                    (
-                        [
-                            content_x + content_w - disc_w - 8.0,
-                            notice_y + 5.0,
-                            disc_w,
-                            notice_h - 10.0,
-                        ],
-                        (content_w - disc_w - 28.0).max(80.0),
-                    )
-                };
-                ui.text_clipped(
-                    Face::SemiBold,
-                    if compact { 11.2 } else { 12.2 },
-                    content_x + 12.0,
-                    notice_y + 6.0,
-                    text_w,
-                    mc_diamond_accent(),
-                    "ARCHIVING SOON • MOVING TO DIAMOND LAUNCHER",
-                );
-                ui.text_clipped(
-                    Face::Regular,
-                    if compact { 10.8 } else { 11.4 },
-                    content_x + 12.0,
-                    notice_y + 23.0,
-                    text_w,
-                    my3_text(),
-                    "Horizon Android will soon be archived and replaced by Diamond Launcher.",
-                );
-                ui.rounded(disc_r[0], disc_r[1], disc_r[2], disc_r[3], 6.0, my3_accent());
-                ui.stroke_rounded(
-                    disc_r[0],
-                    disc_r[1],
-                    disc_r[2],
-                    disc_r[3],
-                    6.0,
-                    2.0,
-                    color::with_alpha(my3_text(), 0.25),
-                );
-                ui.centered_fit(
-                    Face::SemiBold,
-                    12.0,
-                    disc_r,
-                    my3_on_accent(),
-                    "Join Discord",
-                );
-                self.targets.push((disc_r, Action::Discord));
+                let bento_y = card_y + hero_h + v_gap;
+                let bento_h = (total_avail_h - hero_h - v_gap).max(110.0);
 
                 // 1. Obsidian Minecraft Hero Banner Card with crisp 2px pixel frame & Split Button CTA
                 ui.m3_tonal_card(content_x, card_y, content_w, hero_h, 18.0, true);
@@ -5479,6 +5415,7 @@ impl Launcher {
 
                 let theme_str = format!("{} ›", c.theme.preset.label());
                 let ui_scale_str = format!("{} v", c.ui_scale_label());
+                let ui_font_str = c.ui_font.label();
                 let profile_str = format!("Profile {} v", c.profile + 1);
                 let input_str = format!("{} v", c.input_host.label());
                 let worker_str = if c.worker_limit == 0 {
@@ -5498,7 +5435,7 @@ impl Launcher {
                 };
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
 
-                let rows: [(&str, &str, SettingControl<'_>); 12] = [
+                let rows: [(&str, &str, SettingControl<'_>); 13] = [
                     (
                         "APPEARANCE, DPI SCALING & MOTION",
                         "Material 3 Expressive theme studio, adaptive phone DPI scaling & animation toggles",
@@ -5517,6 +5454,11 @@ impl Launcher {
                         "Launcher UI scale (Phone DPI)",
                         "Adapts launcher cards, text and buttons to your screen DPI",
                         SettingControl::Button(&ui_scale_str, Action::UiScale, false),
+                    ),
+                    (
+                        "Font",
+                        "Switch between Minecraft Font (Monocraft) and System Font (device / Google Sans)",
+                        SettingControl::Button(ui_font_str, Action::ToggleUiFont, false),
                     ),
                     (
                         "Disable Launcher Animations",
@@ -7144,6 +7086,13 @@ impl Launcher {
                     "Launcher UI scale set to {}.",
                     self.catalog.config.ui_scale_label()
                 );
+            }
+            Some(Action::ToggleUiFont) => {
+                let next = self.catalog.config.ui_font.toggle();
+                self.catalog.config.ui_font = next;
+                horizon_client::android_ui_theme::set_ui_font(next);
+                self.catalog.config.save(&self.home)?;
+                self.catalog.status = format!("UI font switched to {}.", next.label());
             }
             // Video settings mutations
             Some(Action::RenderScaleDelta(delta)) => {

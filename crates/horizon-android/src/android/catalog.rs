@@ -78,6 +78,8 @@ pub struct Config {
     #[serde(default)]
     pub ui_scale_percent: u32,
     #[serde(default)]
+    pub ui_font: horizon_client::android_ui_theme::UiFont,
+    #[serde(default)]
     pub super_perf_mode: bool,
     #[serde(default)]
     pub battery_perf_mode: bool,
@@ -132,6 +134,7 @@ impl Default for Config {
             shader_source: crate::shader_catalog::Origin::default(),
             mod_source: crate::shader_catalog::Origin::Horizon,
             ui_scale_percent: 0,
+            ui_font: horizon_client::android_ui_theme::UiFont::Minecraft,
             super_perf_mode: false,
             battery_perf_mode: false,
             max_fps_mode: true,
@@ -229,6 +232,7 @@ impl Config {
         config.mod_source = crate::shader_catalog::Origin::Horizon;
         config.theme.sanitize();
         horizon_client::android_ui_theme::set_active_theme(config.theme.resolve());
+        horizon_client::android_ui_theme::set_ui_font(config.ui_font);
         horizon_client::android_ui_theme::motion::set_reduced_motion(
             config.disable_launcher_animations
                 || config.super_perf_mode

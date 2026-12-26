@@ -274,6 +274,8 @@ impl Loading {
         #[cfg(not(windows))]
         let window = window.into();
         let boot_step = startup::step("renderer.boot");
+        #[cfg(target_os = "android")]
+        horizon_client::android_runtime::note_phase("loading.resumed");
         let renderer = loading_renderer(
             window,
             offscreen,
@@ -290,10 +292,14 @@ impl Loading {
         }
         match renderer {
             Ok(r) => {
+                #[cfg(target_os = "android")]
+                horizon_client::android_runtime::note_phase("loading.boot_renderer_ok");
                 self.window = Some(r.surface_window().clone());
                 self.renderer = Some(r);
             }
             Err(e) => {
+                #[cfg(target_os = "android")]
+                log::error!("Horizon: boot renderer failed: {e}");
                 self.error = Some(e);
                 event_loop.exit();
             }
@@ -411,6 +417,8 @@ impl Loading {
         root: PathBuf,
         source: horizon_assets::resource_source::ResourceSource,
     ) {
+        #[cfg(target_os = "android")]
+        horizon_client::android_runtime::note_phase("loading.set_ui");
         log::info!(
             "Horizon: loading the title artwork after {} ms",
             self.started.elapsed().as_millis()
@@ -609,6 +617,8 @@ impl Loading {
                 ),
             )
         };
+        #[cfg(target_os = "android")]
+        horizon_client::android_runtime::note_phase("loading.finish_build_renderer");
         let renderer = startup::time("renderer.world", || -> Result<Renderer> {
             match build(previous.as_ref(), Some(prepared), api) {
                 // The loading screen's device was lost under it: start over on a new one.
@@ -636,6 +646,8 @@ impl Loading {
         );
         let renderer_ms = renderer_at.elapsed().as_millis();
         // Audio is created on the main thread, after the core is ready.
+        #[cfg(target_os = "android")]
+        horizon_client::android_runtime::note_phase("loading.finish_audio");
         let audio = if !options.execution_role.is_client() {
             Audio::silent(&loaded.pack.source)
         } else {
@@ -663,6 +675,8 @@ impl Loading {
         let res: &'static Arc<Resources> = Box::leak(Box::new(loaded.resources));
         let game_at = Instant::now();
         let game_step = startup::step("handoff.start_game");
+        #[cfg(target_os = "android")]
+        horizon_client::android_runtime::note_phase("loading.finish_start_game");
         let Some(mut game) = start_game(
             res,
             loaded.pack,
@@ -696,6 +710,8 @@ impl Loading {
         if game.title.is_some() && game.options.benchmark.is_none() && !game.options.offscreen {
             super::graphics_tuning::ready_at_title(&self.vanilla_root, &game.settings);
         }
+        #[cfg(target_os = "android")]
+        horizon_client::android_runtime::note_phase("loading.finish_apply_settings");
         game.apply_settings();
         game.previous = Instant::now();
         // Minecraft.onGameLoadFinished: a start that made it this far is clean.
@@ -704,6 +720,8 @@ impl Loading {
             horizon_client::options_file::V::Bool(true),
         );
         game.settings.save(&Game::options_path());
+        #[cfg(target_os = "android")]
+        horizon_client::android_runtime::note_phase("loading.ready");
         log::info!(
             "Horizon: startup handoff {} ms (renderer {} ms, start_game {} ms)",
             handoff_at.elapsed().as_millis(),
