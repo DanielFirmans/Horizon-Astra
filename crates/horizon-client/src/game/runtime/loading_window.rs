@@ -205,7 +205,7 @@ pub(super) fn loading_renderer(
     Ok(renderer)
 }
 
-pub(super) fn loading_frame(hud: &HudBatch) -> Frame<'_> {
+pub fn loading_frame(hud: &HudBatch) -> Frame<'_> {
     Frame {
         weather: &[],
         weather_time: horizon_client::weather::Time::new(0, 0.0),

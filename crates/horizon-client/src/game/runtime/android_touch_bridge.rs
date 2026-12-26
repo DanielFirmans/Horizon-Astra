@@ -1,0 +1,326 @@
+//! Android launcher entry point and TouchUi bridge for Horizon 26.4.1.
+//! Wires the draggable K / M / ... stone-bevel buttons, Appearance-themed Keyboard (104-key)
+//! and Mouse & Actions modals, dual opacity sliders, Manual/Auto-close toggle, and
+//! Control Hub Launcher button (with confirmation dialog) onto Game's unified HUD & input paths.
+use super::*;
+use crate::touch_ui::InGameMenuAction;
+use winit::event::{DeviceId, ElementState, MouseScrollDelta, Touch, TouchPhase};
+
+pub use resource_tables::UiResources;
+
+/// Opens the `wgpu 31` loading renderer for the Android launcher UI.
+pub fn loading_renderer(
+    window: Arc<Window>,
+    offscreen: bool,
+    atlas: Option<&horizon_client::hud::HudAtlas>,
+    panorama: Option<&Arc<horizon_client::gfx::panorama::Faces>>,
+    previous: Option<&Renderer>,
+    api: horizon_client::graphics::GraphicsApi,
+) -> Result<Renderer> {
+    loading_window::loading_renderer(
+        window.into(),
+        offscreen,
+        atlas,
+        panorama,
+        previous,
+        api,
+        false,
+        horizon_client::graphics::RayTracingMode::Off,
+    )
+}
+
+/// Builds a `horizon` 26.4.1 `ApplicationHandler` (`App::Loading`) for Android `Launcher`.
+pub fn android_game(arguments: Vec<String>) -> Result<Box<dyn ApplicationHandler>> {
+    let cwd = std::env::current_dir()?;
+    let launch = LaunchArguments::parse(arguments.into_iter(), &cwd, &cwd, None)?;
+    let mut options = Options::validate(launch)?.ok_or("missing Android launch options")?;
+    options.offscreen = false;
+    horizon_client::spans::enable(options.spikes.is_some());
+    let settings = Settings::load(&Game::options_path());
+    let vanilla_root = options.resources.clone();
+    let started = Instant::now();
+    let progress = Progress::new();
+    horizon_client::gfx::expect_adapter();
+    let (receiver, loader) = startup_menu::spawn_loader(
+        &options,
+        &settings,
+        mods::LoadRole::startup(options.execution_role),
+        &vanilla_root,
+        started,
+        &progress,
+    )?;
+    let menu = startup_menu::StartupMenu::new(&options, None)?;
+    let loading = Loading {
+        window: None,
+        renderer: None,
+        boot: horizon_client::hud::HudAtlas::boot(),
+        gui: None,
+        settings,
+        fullscreen: horizon_client::window::FullscreenState::new(false),
+        video_modes: Default::default(),
+        options: Some(options),
+        vanilla_root,
+        pack_error: None,
+        started,
+        panorama_rotation: Default::default(),
+        progress,
+        receiver,
+        loaded: None,
+        delivered: false,
+        handle: Some(loader),
+        shown: false,
+        ui_at: None,
+        title_drawn: false,
+        menu,
+        device_recoveries: 0,
+        error: None,
+    };
+    Ok(Box::new(App::Loading(Box::new(loading))))
+}
+
+impl Game<'_> {
+    /// Whether the Android floating overlay needs fresh HUD frames every redraw (modal open,
+    /// drag active, or animation running).
+    #[cfg(target_os = "android")]
+    pub(super) fn android_touch_busy(&self) -> bool {
+        self.android_touch_ui.floating_menu
+            || self.android_touch_ui.confirm_launcher_open
+            || self.android_touch_ui.custom_input_picker
+                != horizon_client_render::android_touch::PickerStep::None
+            || self.android_touch_ui.floating_drag.is_some()
+            || self.android_touch_ui.floating_k_drag.is_some()
+            || self.android_touch_ui.floating_m_drag.is_some()
+            || self.android_touch_ui.custom_kb_drag.is_some()
+    }
+
+    /// Draws the floating K, M, ... buttons, Horizon Control Hub, Keyboard/Mouse modals,
+    /// and Return-to-Launcher confirmation dialog on top of both Main Menu and In-Game.
+    #[cfg(target_os = "android")]
+    pub(super) fn android_draw_touch_overlay(&self, hud: &mut HudBatch) {
+        self.android_touch_ui.draw_floating_menu(
+            hud,
+            &self.gui.atlas,
+            &self.android_touch_controls.settings,
+        );
+    }
+
+    /// Routes touch events on Android to the floating K/M/... buttons & Control Hub first.
+    /// Returns `true` when the touch was consumed by the overlay.
+    #[cfg(target_os = "android")]
+    pub(super) fn android_handle_touch(
+        &mut self,
+        event_loop: &dyn event_loop::EventLoopCtl,
+        touch: Touch,
+    ) -> bool {
+        let size = self
+            .window
+            .as_ref()
+            .map(|w| {
+                let s = w.inner_size();
+                [s.width.max(1), s.height.max(1)]
+            })
+            .unwrap_or([1280, 720]);
+        let mut scratch = HudBatch::new(size, self.settings.gui_scale_inputs());
+        let p_gui = [
+            touch.location.x as f32 / scratch.scale.max(0.01),
+            touch.location.y as f32 / scratch.scale.max(0.01),
+        ];
+        if let Some(action) = self.android_touch_ui.floating_menu_touch(
+            &mut scratch,
+            &self.gui.atlas,
+            touch.id,
+            touch.phase,
+            p_gui,
+            &mut self.android_touch_controls.settings,
+        ) {
+            self.android_apply_menu_action(event_loop, action);
+            return true;
+        }
+        false
+    }
+
+    #[cfg(target_os = "android")]
+    fn android_apply_menu_action(
+        &mut self,
+        event_loop: &dyn event_loop::EventLoopCtl,
+        action: InGameMenuAction,
+    ) {
+        let s = &mut self.android_touch_controls.settings;
+        let mut save = false;
+        match action {
+            InGameMenuAction::Close => {}
+            InGameMenuAction::ReturnToLauncher => {
+                horizon_client_render::android_runtime::return_to_launcher();
+            }
+            InGameMenuAction::ForceKill => {
+                std::process::exit(0);
+            }
+            InGameMenuAction::SetModalOpacity(val) => {
+                s.modal_opacity = val.clamp(0.2, 1.0);
+                save = true;
+            }
+            InGameMenuAction::SetFloatingButtonsOpacity(val) => {
+                s.floating_buttons_opacity = val.clamp(0.2, 1.0);
+                save = true;
+            }
+            InGameMenuAction::SetModalAutoClose(auto_close) => {
+                s.modal_auto_close = auto_close;
+                save = true;
+            }
+            InGameMenuAction::SetControlStyle(style) => {
+                s.control_style = style;
+                save = true;
+            }
+            InGameMenuAction::ToggleSplitTouch => {
+                s.split_controls = !s.split_controls;
+                save = true;
+            }
+            InGameMenuAction::ToggleInvertY => {
+                s.invert_y = !s.invert_y;
+                save = true;
+            }
+            InGameMenuAction::ToggleLeftHanded => {
+                s.left_handed = !s.left_handed;
+                save = true;
+            }
+            InGameMenuAction::ToggleGyro => {
+                s.gyroscope = !s.gyroscope;
+                save = true;
+            }
+            InGameMenuAction::ToggleVirtualMouse => {
+                s.virtual_mouse_enabled = !s.virtual_mouse_enabled;
+                self.android_touch_ui.pointer_off = !s.virtual_mouse_enabled;
+                save = true;
+            }
+            InGameMenuAction::ToggleSprintMode => {
+                s.sprint_toggle = !s.sprint_toggle;
+                save = true;
+            }
+            InGameMenuAction::ToggleInventoryControls => {
+                s.inventory_controls = !s.inventory_controls;
+                save = true;
+            }
+            InGameMenuAction::ToggleVibrate => {
+                s.vibrate = !s.vibrate;
+                save = true;
+            }
+            InGameMenuAction::ToggleAutoJump => {
+                s.auto_jump = !s.auto_jump;
+                save = true;
+            }
+            InGameMenuAction::ToggleGameAnimations => {
+                s.disable_game_animations = !s.disable_game_animations;
+                save = true;
+            }
+            InGameMenuAction::SetTouchSensitivity(v) => {
+                s.sensitivity = v.clamp(0.1, 3.0);
+                save = true;
+            }
+            InGameMenuAction::StepTouchSensitivity(dir) => {
+                s.sensitivity = (s.sensitivity + dir as f32 * 0.1).clamp(0.1, 3.0);
+                save = true;
+            }
+            InGameMenuAction::SetVirtualMouseSpeed(v) => {
+                s.virtual_mouse_sensitivity = v.clamp(0.25, 3.0);
+                save = true;
+            }
+            InGameMenuAction::StepVirtualMouseSpeed(dir) => {
+                s.virtual_mouse_sensitivity =
+                    (s.virtual_mouse_sensitivity + dir as f32 * 0.1).clamp(0.25, 3.0);
+                save = true;
+            }
+            InGameMenuAction::SetVirtualMousePointerSize(v) => {
+                s.virtual_mouse_pointer_scale = v.clamp(0.5, 2.5);
+                save = true;
+            }
+            InGameMenuAction::SetGyroSensitivity(v) => {
+                s.gyro_sensitivity = v.clamp(0.1, 3.0);
+                save = true;
+            }
+            InGameMenuAction::StepGyroSensitivity(dir) => {
+                s.gyro_sensitivity = (s.gyro_sensitivity + dir as f32 * 0.1).clamp(0.1, 3.0);
+                save = true;
+            }
+            InGameMenuAction::SetButtonScale(v) => {
+                s.button_scale = v.clamp(0.5, 2.0);
+                save = true;
+            }
+            InGameMenuAction::StepButtonScale(dir) => {
+                s.button_scale = (s.button_scale + dir as f32 * 0.05).clamp(0.5, 2.0);
+                save = true;
+            }
+            InGameMenuAction::SetResolutionScale(pct) => {
+                s.resolution_scale_percent = pct.clamp(25, 100);
+                save = true;
+            }
+            InGameMenuAction::TriggerKey(key) => {
+                self.android_tap_key(key);
+            }
+            InGameMenuAction::SendCustomInput(token) => {
+                self.android_send_custom_input(event_loop, &token);
+            }
+            _ => {}
+        }
+        if save {
+            let _ = self.android_touch_controls.settings.save();
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn android_send_custom_input(
+        &mut self,
+        event_loop: &dyn event_loop::EventLoopCtl,
+        token: &str,
+    ) {
+        if token == "mouse.scroll.up" || token == "key.mouse.scroll_up" {
+            self.handle_window_event_inner(
+                event_loop,
+                WindowEvent::MouseWheel {
+                    device_id: DeviceId::dummy(),
+                    delta: MouseScrollDelta::LineDelta(0.0, 1.0),
+                    phase: TouchPhase::Moved,
+                },
+            );
+            return;
+        }
+        if token == "mouse.scroll.down" || token == "key.mouse.scroll_down" {
+            self.handle_window_event_inner(
+                event_loop,
+                WindowEvent::MouseWheel {
+                    device_id: DeviceId::dummy(),
+                    delta: MouseScrollDelta::LineDelta(0.0, -1.0),
+                    phase: TouchPhase::Moved,
+                },
+            );
+            return;
+        }
+        let resolved = if let Some(mapping) = token.strip_prefix("action:") {
+            horizon_client::keybinds::KeyBinds::default_of(mapping)
+        } else {
+            token
+        };
+        if let Some(button) = horizon_client::keybinds::mouse_button(resolved) {
+            for state in [ElementState::Pressed, ElementState::Released] {
+                self.handle_window_event_inner(
+                    event_loop,
+                    WindowEvent::MouseInput {
+                        device_id: DeviceId::dummy(),
+                        state,
+                        button,
+                    },
+                );
+            }
+            return;
+        }
+        if let Some(key) = horizon_client::keybinds::key_code(resolved) {
+            self.android_tap_key(key);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn android_tap_key(&mut self, key: KeyCode) {
+        self.physical_keys.insert(key);
+        let _ = self.key_pressed(key, key);
+        self.physical_keys.remove(&key);
+    }
+}

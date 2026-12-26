@@ -1,0 +1,60 @@
+[package]
+name = "horizon-android"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/android_lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+horizon-client = { path = "../horizon-client", default-features = false }
+horizon-client-render = { path = "../horizon-client-render" }
+horizon-client-input = { path = "../horizon-client-input" }
+horizon-client-core = { path = "../horizon-client-core" }
+horizon-core = { path = "../horizon-core" }
+horizon-protocol = { path = "../horizon-protocol" }
+horizon-theme = { path = "../horizon-theme" }
+horizon-threads = { path = "../horizon-threads" }
+horizon_mods = { package = "horizon-mod-package", path = "../horizon-mod-package", default-features = false, features = ["index"] }
+horizon-mod-vocab = { path = "../horizon-mod-vocab" }
+horizon-port-pack = { path = "../horizon-port-pack" }
+horizon-shader-api = { path = "../horizon-shader-api" }
+horizon-shaders = { path = "../horizon-shaders" }
+horizon-friends = { path = "../horizon-friends" }
+horizon-telemetry = { path = "../horizon-telemetry", default-features = false, features = ["live"] }
+horizon-assets = { path = "../horizon-assets" }
+android_logger = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+jni = "0.21"
+getrandom = "0.3"
+regex = "1"
+url = "2"
+sha1 = "0.10"
+sha2 = "0.10.9"
+ureq = { version = "2", default-features = false, features = ["json", "tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["raw_value"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "metal", "wgsl", "naga-ir"] }
+winit = { version = "0.30.13", features = ["android-native-activity"] }
+pollster = "0.4"
+png = "0.18"
+log = "0.4"
+chrono = { version = "0.4.42", default-features = false, features = ["clock", "std"] }
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs", "runtime_detection"] }
+zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
+toml = "1.1"
+base64 = "0.22"
+image-webp = { version = "0.2", default-features = false }
+zune-jpeg = { version = "0.4", default-features = false, features = ["std"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["std", "time", "fs"] }
+
+[features]
+default = ["audio"]
+audio = ["horizon-client/audio"]
+
+[lints]
+workspace = true

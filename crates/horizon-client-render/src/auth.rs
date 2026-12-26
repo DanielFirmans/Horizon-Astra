@@ -1219,3 +1219,5 @@ mod tests {
         assert_eq!(endpoint(&doc, "session", "verify"), None);
     }
 }
+
+pub fn clear_current() {}

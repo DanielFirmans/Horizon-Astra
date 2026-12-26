@@ -11,7 +11,9 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 pub const FONT: &str = "Geist";
+pub const GOOGLE_SANS_FONT: &str = "Google Sans";
 pub const MONO: &str = "Geist Mono";
+pub const MINECRAFT: &str = "Monocraft";
 pub mod glass;
 pub mod night;
 
@@ -28,15 +30,24 @@ pub mod fonts {
     pub const PIXEL_MEDIUM: &[u8] = include_bytes!("../fonts/PixelifySans-Medium.ttf");
     pub const PIXEL_SEMIBOLD: &[u8] = include_bytes!("../fonts/PixelifySans-SemiBold.ttf");
     pub const PIXEL_BOLD: &[u8] = include_bytes!("../fonts/PixelifySans-Bold.ttf");
+    /// Authentic Minecraft pixel typeface: Monocraft v4.2.1 (SIL OFL 1.1, `fonts/OFL-Monocraft.txt`).
+    pub const MINECRAFT_REGULAR: &[u8] = include_bytes!("../fonts/Monocraft.ttf");
+    pub const MINECRAFT_SEMIBOLD: &[u8] = include_bytes!("../fonts/Monocraft-SemiBold.ttf");
+    pub const MINECRAFT_BOLD: &[u8] = include_bytes!("../fonts/Monocraft-Bold.ttf");
+    /// Google Sans geometric UI faces for Android launcher UI.
+    pub const GOOGLE_SANS_REGULAR: &[u8] = include_bytes!("../fonts/GoogleSans-Regular.ttf");
+    pub const GOOGLE_SANS_MEDIUM: &[u8] = include_bytes!("../fonts/GoogleSans-Medium.ttf");
+    pub const GOOGLE_SANS_SEMIBOLD: &[u8] = include_bytes!("../fonts/GoogleSans-SemiBold.ttf");
+    pub const GOOGLE_SANS_BOLD: &[u8] = include_bytes!("../fonts/GoogleSans-Bold.ttf");
     /// [`crate::night`]'s faces, cut from upstream's variable font by `tools/bake_bricolage.py`.
     pub const BRICOLAGE_REGULAR: &[u8] = include_bytes!("../fonts/BricolageGrotesque-Regular.ttf");
     pub const BRICOLAGE_MEDIUM: &[u8] = include_bytes!("../fonts/BricolageGrotesque-Medium.ttf");
     pub const BRICOLAGE_SEMIBOLD: &[u8] =
         include_bytes!("../fonts/BricolageGrotesque-SemiBold.ttf");
     pub const BRICOLAGE_BOLD: &[u8] = include_bytes!("../fonts/BricolageGrotesque-Bold.ttf");
+    /// The glass look's headings ([`crate::glass`]): SemiBold at optical sizes 56 and 28.
     pub const BRICOLAGE_DISPLAY_BOLD: &[u8] =
         include_bytes!("../fonts/BricolageGrotesqueDisplay-Bold.ttf");
-    /// The glass look's headings ([`crate::glass`]): SemiBold at optical sizes 56 and 28.
     pub const BRICOLAGE_DISPLAY_SEMIBOLD: &[u8] =
         include_bytes!("../fonts/BricolageGrotesqueDisplay-SemiBold.ttf");
     pub const BRICOLAGE_HEADING_SEMIBOLD: &[u8] =

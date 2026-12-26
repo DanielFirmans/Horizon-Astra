@@ -1431,3 +1431,13 @@ mod tests {
         assert!(ours(&threads, "lane-").len() < timeline::RUN_THREADS_MAX);
     }
 }
+
+static RECORD_TIMINGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TIMINGS: std::sync::LazyLock<std::sync::Mutex<Vec<(&'static str, std::time::Duration)>>> =
+    std::sync::LazyLock::new(Default::default);
+pub fn record_timings(on: bool) {
+    RECORD_TIMINGS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn drain_timings() -> Vec<(&'static str, std::time::Duration)> {
+    std::mem::take(&mut *TIMINGS.lock().unwrap_or_else(|e| e.into_inner()))
+}

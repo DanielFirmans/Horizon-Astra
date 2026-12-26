@@ -102,6 +102,8 @@ fn pack_files(world_tables: &Option<Arc<WorldTables>>) -> horizon_world::loot::P
 }
 include!(concat!(env!("OUT_DIR"), "/game_modules.rs"));
 pub(crate) use inventory_add::{inventory_add, place_whole_in_empty};
+pub use android_touch_bridge::{android_game, loading_renderer as android_loading_renderer};
+pub use loading_window::loading_frame;
 mod host;
 mod native_hooks;
 use editor_overlay::EditorOverlay;
@@ -110,7 +112,7 @@ use hand::interact_location;
 pub(crate) use hit::Hit;
 use horizon_client::random_source;
 use loading_window::{
-    build_renderer, loading_frame, loading_renderer, prepare_renderer_textures, start_game,
+    build_renderer, loading_renderer, prepare_renderer_textures, start_game,
 };
 use resource_loader::{
     EntityModels, GameCpuResources, Loaded, LoaderMsg, PendingWorldEntry, WorldRestLoader,
@@ -1846,6 +1848,10 @@ struct Game<'a> {
     settings: Settings,
     /// This player's touch layout (`horizon-touch.json`), loaded at client start.
     touch_settings: horizon_client_render::touch::Settings,
+    #[cfg(target_os = "android")]
+    android_touch_controls: horizon_client_render::android_touch::TouchControls,
+    #[cfg(target_os = "android")]
+    android_touch_ui: crate::touch_ui::TouchUi,
     tutorial: tutorial::Tutorial,
     tutorial_toasts: Vec<tutorial::HintToast>,
     /// The `SystemToastId.NARRATOR_TOGGLE` toast, wherever the player is.
@@ -10078,6 +10084,8 @@ impl Game<'_> {
         let mut hud = std::mem::replace(&mut self.hud_batch, HudBatch::scratch([1, 1]));
         // A reload overlay draws this frame only, so neither reuse nor cache its batch.
         let transient_overlay = reload.is_some() || self.reload_overlay_draw.is_some();
+        #[cfg(target_os = "android")]
+        let transient_overlay = transient_overlay || self.android_touch_busy();
         // Past a few hundred fps the HUD is the same batch frame after frame.
         if !transient_overlay && self.reuse_hud(&mut hud, size) {
             return hud;
@@ -10099,6 +10107,8 @@ impl Game<'_> {
         if let Some((frame, style, logo)) = reload {
             frame.draw(&mut hud, &self.gui.atlas, &style, &logo);
         }
+        #[cfg(target_os = "android")]
+        self.android_draw_touch_overlay(&mut hud);
         self.hud_built(&hud, size, !transient_overlay);
         hud
     }
@@ -10330,6 +10340,13 @@ impl Game<'_> {
         // a touch there does not lift the AFK cap either.
         if matches!(event, WindowEvent::Touch(_)) && !self.scripted_run() {
             self.last_input = Instant::now();
+        }
+        #[cfg(target_os = "android")]
+        if let WindowEvent::Touch(touch) = &event
+            && !self.scripted_run()
+            && self.android_handle_touch(event_loop, *touch)
+        {
+            return;
         }
         if !self.pad_synthetic_input() && window_handler::should_reassert_pointer_capture(&event) {
             self.reassert_pointer_capture();
@@ -12418,6 +12435,14 @@ impl<'a> Game<'a> {
             touch_settings: horizon_client_render::touch::Settings::load(
                 &Self::touch_settings_path(),
             ),
+            #[cfg(target_os = "android")]
+            android_touch_controls: {
+                let mut tc = horizon_client_render::android_touch::TouchControls::default();
+                tc.settings = horizon_client_render::android_touch::Settings::load();
+                tc
+            },
+            #[cfg(target_os = "android")]
+            android_touch_ui: crate::touch_ui::TouchUi::default(),
             tutorial,
             tutorial_toasts: Vec::new(),
             narrator_toast: None,

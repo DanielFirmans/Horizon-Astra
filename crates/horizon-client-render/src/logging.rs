@@ -1230,3 +1230,11 @@ mod tests {
         let _ = fs::remove_dir_all(&home);
     }
 }
+
+static PRIVATE_HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+pub fn set_private_home(home: std::path::PathBuf) {
+    let _ = PRIVATE_HOME.set(home);
+}
+pub fn private_home() -> Option<std::path::PathBuf> {
+    PRIVATE_HOME.get().cloned()
+}

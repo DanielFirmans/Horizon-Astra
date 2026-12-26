@@ -9,6 +9,12 @@ extern crate self as horizon_client;
 extern crate horizon_test_macros;
 pub use horizon_client_lib::carrier_store;
 pub use horizon_client_lib::*;
+pub use horizon_client_render::{keybinds, keypad};
+pub mod android_osk;
+pub mod android_ui_theme;
+pub mod skin_head;
+pub mod touch_ui;
+pub mod ui_text;
 #[doc(hidden)]
 pub mod entry;
 
