@@ -128,6 +128,7 @@ large_enum_variant = "allow"
 # Below GLSL 4.20 it offers no compute or storage and assigns the binding slots after linking.
 # Drop this and the folder once a wgpu release has these fixes.
 [patch.crates-io]
+android-activity = { path = "third_party/android-activity" }
 winit = { path = "third_party/winit" }
 wgpu-hal = { path = "third_party/wgpu-hal" }
 # naga 31.0.1, with GLSL, SPIR-V and pipeline override fixes (THIRD_PARTY_NOTICES.md).

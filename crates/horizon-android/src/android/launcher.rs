@@ -70,6 +70,7 @@ pub(super) struct Launcher {
     pub(super) launching: bool,
     pub(super) launch_pending_tick: bool,
     pub(super) diagnostics_modal_open: bool,
+    graphics_startup: Option<horizon_client::android_runtime::graphics_startup::Startup>,
     focus: Option<usize>,
     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
 }
@@ -164,7 +165,7 @@ impl Launcher {
             if let Err(error) = catalog.config.save(&home) {
                 log::warn!("Could not save graphics recovery choice: {error}");
             }
-            catalog.status = "Previous Vulkan startup was interrupted. Using Vulkan compatibility; you can change Rendering mode in Settings.".into();
+            catalog.status = "Previous graphics startup was interrupted. Reset to Vulkan compatibility; you can change Rendering mode in Settings.".into();
         }
         crate::configure_input_mode(catalog.config.input_host);
         crate::device_runtime::configure(catalog.config.device);
@@ -270,6 +271,7 @@ impl Launcher {
             launching: false,
             launch_pending_tick: false,
             diagnostics_modal_open: false,
+            graphics_startup: None,
             focus: None,
             diagnostic_export: None,
         }
@@ -402,6 +404,11 @@ impl Launcher {
         } else {
             self.home.join("installer")
         };
+        // Mark renderer startup pending until the first launcher frame succeeds so a native
+        // crash in OpenGL ES / Vulkan automatically falls back to Vulkan compatibility next launch.
+        if let Some(startup) = horizon_client::android_runtime::graphics_startup::begin() {
+            self.graphics_startup = Some(startup);
+        }
         // Discover the adapter limit before packing any shared sprites.
         log::info!("Launcher::open: creating initial graphics renderer");
         let mut renderer = game::android_loading_renderer(

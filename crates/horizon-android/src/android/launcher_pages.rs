@@ -1240,6 +1240,9 @@ impl Launcher {
         };
         let result = self.draw_pages_with(&mut r, &gui);
         if result.is_ok() {
+            if let Some(startup) = self.graphics_startup.take() {
+                startup.complete();
+            }
             crate::android::first_frame_shown();
         }
         self.renderer = Some(r);
