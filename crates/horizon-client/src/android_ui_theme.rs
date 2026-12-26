@@ -10,7 +10,7 @@
 //! `id`. Clicks run the same layout with [`Ui::dry`] and read [`Ui::hit`]: one
 //! function draws and hit-tests, so they never disagree.
 use crate::hud::{HudAtlas, HudBatch, Rect};
-use ab_glyph::{Font as _, FontRef, PxScale, ScaleFont as _};
+use ab_glyph::{Font as _, FontRef, PxScale, ScaleFont as _, VariableFont as _};
 use std::{cell::RefCell, collections::HashMap, path::Path};
 
 /// A Horizon-only preference from `horizon.txt` beside `options.txt`
@@ -195,23 +195,243 @@ pub enum Icon {
 struct Fonts {
     mode: UiFont,
     faces: [FontRef<'static>; 4],
+    fallbacks: [FontRef<'static>; 4],
 }
 impl Fonts {
-    fn system_face(paths: &[&str], fallback: &'static [u8]) -> FontRef<'static> {
-        #[cfg(target_os = "android")]
-        for path in paths {
-            if let Ok(bytes) = std::fs::read(path) {
-                let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
-                if let Ok(font) = FontRef::try_from_slice(leaked) {
-                    return font;
-                }
+    #[cfg(target_os = "android")]
+    fn validate_system_font(font: &FontRef<'_>) -> bool {
+        if font.glyph_id('A').0 == 0 || font.glyph_id('a').0 == 0 || font.glyph_id('0').0 == 0 {
+            return false;
+        }
+        let g = font
+            .glyph_id('A')
+            .with_scale_and_position(PxScale::from(24.0), ab_glyph::point(0.0, 0.0));
+        font.outline_glyph(g).is_some()
+    }
+    #[cfg(target_os = "android")]
+    fn apply_weight_if_vf(font: &mut FontRef<'_>, target_wght: f32) -> bool {
+        let Some(axis) = font.variations().into_iter().find(|v| &v.tag == b"wght") else {
+            return false;
+        };
+        if axis.max_value <= axis.min_value {
+            return false;
+        }
+        let clamped = target_wght.clamp(axis.min_value, axis.max_value);
+        font.set_variation(b"wght", clamped)
+    }
+    #[cfg(target_os = "android")]
+    fn try_load_path(path: &str, target_wght: f32) -> Option<(FontRef<'static>, bool)> {
+        let bytes = std::fs::read(path).ok()?;
+        {
+            let Ok(mut probe) = FontRef::try_from_slice(&bytes) else {
+                return None;
+            };
+            let _ = Self::apply_weight_if_vf(&mut probe, target_wght);
+            if !Self::validate_system_font(&probe) {
+                return None;
             }
         }
-        let _ = paths;
-        FontRef::try_from_slice(fallback).expect("bundled font")
+        let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+        let mut font = FontRef::try_from_slice(leaked).ok()?;
+        let is_vf = Self::apply_weight_if_vf(&mut font, target_wght);
+        Some((font, is_vf))
+    }
+    #[cfg(target_os = "android")]
+    fn try_first_path(paths: &[&str], target_wght: f32) -> Option<(FontRef<'static>, bool, String)> {
+        for path in paths {
+            if let Some((font, is_vf)) = Self::try_load_path(path, target_wght) {
+                return Some((font, is_vf, (*path).to_owned()));
+            }
+        }
+        None
+    }
+    /// Extract non-Roboto `sans-serif` font files declared in Android's `font_fallback.xml` / `fonts.xml`.
+    #[cfg(target_os = "android")]
+    fn xml_sans_serif_candidates() -> (Vec<String>, Vec<String>, Vec<String>) {
+        let mut reg = Vec::new();
+        let mut med = Vec::new();
+        let mut bold = Vec::new();
+        let xml_paths = [
+            "/product/etc/fonts_customization.xml",
+            "/system/etc/font_fallback.xml",
+            "/system/etc/fonts.xml",
+        ];
+        let dirs = ["/system/fonts/", "/product/fonts/", "/system_ext/fonts/"];
+        for xml_path in xml_paths {
+            let Ok(xml) = std::fs::read_to_string(xml_path) else {
+                continue;
+            };
+            let mut in_sans = false;
+            for line in xml.lines() {
+                let t = line.trim();
+                if t.starts_with("<family") {
+                    in_sans = t.contains("name=\"sans-serif\"") || t.contains("name='sans-serif'");
+                    continue;
+                }
+                if t.starts_with("</family>") {
+                    in_sans = false;
+                    continue;
+                }
+                if !in_sans || !t.contains("<font") {
+                    continue;
+                }
+                // Skip italic faces and legacy stiff fallback families.
+                if t.contains("style=\"italic\"") || t.contains("style='italic'") {
+                    continue;
+                }
+                let Some(gt) = t.find('>') else { continue };
+                let fname = t[gt + 1..].split('<').next().unwrap_or("").trim();
+                if fname.is_empty() || (!fname.ends_with(".ttf") && !fname.ends_with(".otf")) {
+                    continue;
+                }
+                let lower = fname.to_ascii_lowercase();
+                if lower.contains("roboto") || lower.contains("notosans") || lower.contains("droid") {
+                    continue;
+                }
+                let weight = t
+                    .find("weight=\"")
+                    .or_else(|| t.find("weight='"))
+                    .and_then(|pos| {
+                        let rest = &t[pos + 8..];
+                        let q = rest.find(['"', '\''])?;
+                        rest[..q].parse::<u32>().ok()
+                    })
+                    .unwrap_or(400);
+                for dir in dirs {
+                    let full = format!("{dir}{fname}");
+                    if std::path::Path::new(&full).exists() {
+                        if weight >= 600 {
+                            bold.push(full);
+                        } else if weight >= 500 {
+                            med.push(full);
+                        } else {
+                            reg.push(full);
+                        }
+                        break;
+                    }
+                }
+            }
+            if !reg.is_empty() {
+                break;
+            }
+        }
+        (reg, med, bold)
+    }
+    #[cfg(target_os = "android")]
+    fn load_android_system_faces(fallbacks: &[FontRef<'static>; 4]) -> [FontRef<'static>; 4] {
+        // 1. User-applied custom theme font (when readable on HyperOS/MIUI),
+        //    then Latin-first MiSans / HyperOS, then other OEM geometric sans fonts.
+        const REGULAR_PATHS: &[&str] = &[
+            "/data/system/theme/fonts/Roboto-Regular.ttf",
+            "/system/fonts/MiSansLatin-Regular.ttf",
+            "/product/fonts/MiSansLatin-Regular.ttf",
+            "/system/fonts/MiSans-Regular.ttf",
+            "/product/fonts/MiSans-Regular.ttf",
+            "/system/fonts/MiSansLatinVF.ttf",
+            "/product/fonts/MiSansLatinVF.ttf",
+            "/system/fonts/MiSansVF.ttf",
+            "/product/fonts/MiSansVF.ttf",
+            "/system_ext/fonts/MiSansVF.ttf",
+            "/system/fonts/MiLanProVF.ttf",
+            "/system/fonts/SysSans-En-Regular.ttf",
+            "/system/fonts/GoogleSans-Regular.ttf",
+            "/product/fonts/GoogleSans-Regular.ttf",
+            "/system/fonts/GoogleSansFlex-Regular.ttf",
+            "/product/fonts/GoogleSansFlex-Regular.ttf",
+            "/system/fonts/OneUISans-Regular.ttf",
+            "/system/fonts/OneUISans-VF.ttf",
+            "/system/fonts/SamsungOne-400.ttf",
+            "/system/fonts/OPPOSans-Regular.ttf",
+            "/system/fonts/OplusSans-Regular.ttf",
+            "/system/fonts/HarmonyOS_Sans_Regular.ttf",
+            "/system/fonts/HarmonyOS_Sans_VF.ttf",
+        ];
+        const MEDIUM_PATHS: &[&str] = &[
+            "/data/system/theme/fonts/Roboto-Medium.ttf",
+            "/system/fonts/MiSansLatin-Medium.ttf",
+            "/product/fonts/MiSansLatin-Medium.ttf",
+            "/system/fonts/MiSans-Medium.ttf",
+            "/product/fonts/MiSans-Medium.ttf",
+            "/system/fonts/MiSans-Demibold.ttf",
+            "/system/fonts/GoogleSans-Medium.ttf",
+            "/product/fonts/GoogleSans-Medium.ttf",
+            "/system/fonts/OneUISans-Medium.ttf",
+            "/system/fonts/SamsungOne-600.ttf",
+            "/system/fonts/OPPOSans-Medium.ttf",
+            "/system/fonts/OplusSans-Medium.ttf",
+            "/system/fonts/HarmonyOS_Sans_Medium.ttf",
+        ];
+        const BOLD_PATHS: &[&str] = &[
+            "/data/system/theme/fonts/Roboto-Bold.ttf",
+            "/data/system/theme/fonts/DroidSans-Bold.ttf",
+            "/system/fonts/MiSansLatin-Bold.ttf",
+            "/product/fonts/MiSansLatin-Bold.ttf",
+            "/system/fonts/MiSans-Bold.ttf",
+            "/product/fonts/MiSans-Bold.ttf",
+            "/system/fonts/MiSans-Semibold.ttf",
+            "/system/fonts/GoogleSans-Bold.ttf",
+            "/product/fonts/GoogleSans-Bold.ttf",
+            "/system/fonts/OneUISans-Bold.ttf",
+            "/system/fonts/SamsungOne-700.ttf",
+            "/system/fonts/OPPOSans-Bold.ttf",
+            "/system/fonts/OplusSans-Bold.ttf",
+            "/system/fonts/HarmonyOS_Sans_Bold.ttf",
+        ];
+
+        let mut loaded_reg = Self::try_first_path(REGULAR_PATHS, 400.0);
+        let mut loaded_med = None;
+        let mut loaded_bold = None;
+
+        if loaded_reg.is_none() {
+            let (x_reg, x_med, x_bold) = Self::xml_sans_serif_candidates();
+            let xr: Vec<&str> = x_reg.iter().map(String::as_str).collect();
+            let xm: Vec<&str> = x_med.iter().map(String::as_str).collect();
+            let xb: Vec<&str> = x_bold.iter().map(String::as_str).collect();
+            loaded_reg = Self::try_first_path(&xr, 400.0);
+            if loaded_reg.as_ref().is_some_and(|(_, is_vf, _)| !*is_vf) {
+                loaded_med = Self::try_first_path(&xm, 500.0);
+                loaded_bold = Self::try_first_path(&xb, 650.0);
+            }
+        } else if loaded_reg.as_ref().is_some_and(|(_, is_vf, _)| !*is_vf) {
+            loaded_med = Self::try_first_path(MEDIUM_PATHS, 500.0);
+            loaded_bold = Self::try_first_path(BOLD_PATHS, 650.0);
+        }
+
+        if let Some((reg, reg_is_vf, reg_path)) = loaded_reg {
+            eprintln!("[horizon-ui] System Font loaded: {reg_path} (vf={reg_is_vf})");
+            let med = if let Some((m, _, _)) = loaded_med {
+                m
+            } else {
+                let mut m = reg.clone();
+                if reg_is_vf {
+                    let _ = Self::apply_weight_if_vf(&mut m, 500.0);
+                }
+                m
+            };
+            let bold = if let Some((b, _, _)) = loaded_bold {
+                b
+            } else if reg_is_vf {
+                let mut b = reg.clone();
+                let _ = Self::apply_weight_if_vf(&mut b, 650.0);
+                b
+            } else {
+                med.clone()
+            };
+            return [reg.clone(), med, bold, reg];
+        }
+
+        // Fallback to bundled smooth geometric sans rather than stiff legacy Roboto.
+        eprintln!("[horizon-ui] System Font: no readable OEM/theme font found, using bundled GoogleSans/Geist");
+        fallbacks.clone()
     }
     fn load(mode: UiFont) -> Self {
         let f = |b: &'static [u8]| FontRef::try_from_slice(b).expect("bundled font");
+        let fallbacks = [
+            f(horizon_theme::fonts::GOOGLE_SANS_REGULAR),
+            f(horizon_theme::fonts::GOOGLE_SANS_MEDIUM),
+            f(horizon_theme::fonts::GOOGLE_SANS_SEMIBOLD),
+            f(horizon_theme::fonts::GOOGLE_SANS_REGULAR),
+        ];
         match mode {
             UiFont::Minecraft => Self {
                 mode,
@@ -221,38 +441,24 @@ impl Fonts {
                     f(horizon_theme::fonts::MINECRAFT_BOLD),
                     f(horizon_theme::fonts::MINECRAFT_REGULAR),
                 ],
+                fallbacks,
             },
             UiFont::System => {
                 static SYS: std::sync::OnceLock<[FontRef<'static>; 4]> = std::sync::OnceLock::new();
                 let faces = SYS.get_or_init(|| {
-                    let regular = Self::system_face(
-                        &[
-                            "/system/fonts/Roboto-Regular.ttf",
-                            "/system/fonts/DroidSans.ttf",
-                        ],
-                        horizon_theme::fonts::GOOGLE_SANS_REGULAR,
-                    );
-                    let medium = Self::system_face(
-                        &[
-                            "/system/fonts/Roboto-Medium.ttf",
-                            "/system/fonts/Roboto-Regular.ttf",
-                            "/system/fonts/DroidSans.ttf",
-                        ],
-                        horizon_theme::fonts::GOOGLE_SANS_MEDIUM,
-                    );
-                    let bold = Self::system_face(
-                        &[
-                            "/system/fonts/Roboto-Bold.ttf",
-                            "/system/fonts/DroidSans-Bold.ttf",
-                            "/system/fonts/Roboto-Medium.ttf",
-                        ],
-                        horizon_theme::fonts::GOOGLE_SANS_BOLD,
-                    );
-                    [regular.clone(), medium, bold, regular]
+                    #[cfg(target_os = "android")]
+                    {
+                        Self::load_android_system_faces(&fallbacks)
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        fallbacks.clone()
+                    }
                 });
                 Self {
                     mode,
                     faces: faces.clone(),
+                    fallbacks,
                 }
             }
         }
@@ -260,16 +466,40 @@ impl Fonts {
     fn face(&self, f: Face) -> &FontRef<'static> {
         &self.faces[f as usize]
     }
+    fn face_slot(&self, f: Face, slot: u8) -> &FontRef<'static> {
+        if slot == 0 {
+            &self.faces[f as usize]
+        } else {
+            &self.fallbacks[f as usize]
+        }
+    }
+    /// Pick the primary font (`0`) or bundled fallback (`1`) if `ch` is missing (avoids tofu boxes).
+    fn resolve(&self, f: Face, ch: char) -> (u8, ab_glyph::GlyphId) {
+        let primary = self.faces[f as usize].glyph_id(ch);
+        if primary.0 != 0 {
+            return (0, primary);
+        }
+        let fb = self.fallbacks[f as usize].glyph_id(ch);
+        if fb.0 != 0 {
+            return (1, fb);
+        }
+        (0, primary)
+    }
     /// The ab_glyph scale for an em size in physical pixels.
     /// Monocraft snaps to 9px grid multiples; System font scales smoothly.
     fn scale(&self, f: Face, px: f32) -> PxScale {
-        let font = self.face(f);
+        self.scale_slot(f, 0, px)
+    }
+    fn scale_slot(&self, f: Face, slot: u8, px: f32) -> PxScale {
+        let font = self.face_slot(f, slot);
         let upem = font.units_per_em().unwrap_or(1000.0);
-        let mut em_px = match self.mode {
-            UiFont::Minecraft => (px * 0.88).max(7.0),
-            UiFont::System => (px * 0.96).max(8.0),
+        let use_mc_metrics = self.mode == UiFont::Minecraft && slot == 0;
+        let mut em_px = if use_mc_metrics {
+            (px * 0.88).max(7.0)
+        } else {
+            (px * 0.96).max(8.0)
         };
-        if self.mode == UiFont::Minecraft {
+        if use_mc_metrics {
             let nearest_grid = (em_px / 9.0).round() * 9.0;
             if nearest_grid >= 9.0 && (em_px - nearest_grid).abs() <= 1.5 {
                 em_px = nearest_grid;
@@ -280,7 +510,7 @@ impl Fonts {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
-    Glyph(Face, u16, u16),
+    Glyph(Face, u8, u16, u16),
     /// A quarter disc (`0`) or a quarter ring of `(radius_px, thickness_px)`.
     Corner(u16, u16),
     /// A supersampled vector icon at this pixel size.
@@ -946,15 +1176,22 @@ impl Cache {
             h,
         })
     }
-    fn glyph(&mut self, atlas: &HudAtlas, face: Face, id: ab_glyph::GlyphId, px: f32) -> Cached {
+    fn glyph(
+        &mut self,
+        atlas: &HudAtlas,
+        face: Face,
+        slot: u8,
+        id: ab_glyph::GlyphId,
+        px: f32,
+    ) -> Cached {
         let size = px.round().clamp(8.0, 512.0) as u16;
-        let key = Key::Glyph(face, id.0, size);
+        let key = Key::Glyph(face, slot, id.0, size);
         if let Some(c) = self.entries.get(&key) {
             return *c;
         }
-        let scale = self.fonts.scale(face, f32::from(size));
+        let scale = self.fonts.scale_slot(face, slot, f32::from(size));
         let glyph = id.with_scale_and_position(scale, ab_glyph::point(0.0, 0.0));
-        let made = match self.fonts.face(face).outline_glyph(glyph) {
+        let made = match self.fonts.face_slot(face, slot).outline_glyph(glyph) {
             Some(outline) => {
                 let b = outline.px_bounds();
                 let (w, h) = (b.width() as u32, b.height() as u32);
@@ -964,8 +1201,8 @@ impl Cache {
                         alpha[(y * w + x) as usize] = c;
                     }
                 });
-                // Crisp pixel-font coverage shaping only for Monocraft; System font keeps smooth AA.
-                if self.fonts.mode == UiFont::Minecraft {
+                // Crisp pixel-font coverage shaping only for Monocraft; System & fallback fonts keep smooth AA.
+                if self.fonts.mode == UiFont::Minecraft && slot == 0 {
                     for a in &mut alpha {
                         let t = ((*a - 0.16) / 0.54).clamp(0.0, 1.0);
                         *a = t * t * (3.0 - 2.0 * t);
@@ -2462,17 +2699,19 @@ impl<'a> Ui<'a> {
     pub fn measure(&self, face: Face, size: f32, text: &str) -> f32 {
         let px = self.snap_font_px(size);
         with_cache(self.atlas, |c| {
-            let font = c.fonts.face(face);
-            let scaled = font.as_scaled(c.fonts.scale(face, px));
             let mut w = 0.0;
-            let mut prev = None;
+            let mut prev: Option<(u8, ab_glyph::GlyphId)> = None;
             for ch in text.chars() {
-                let id = font.glyph_id(ch);
-                if let Some(p) = prev {
-                    w += scaled.kern(p, id);
+                let (slot, id) = c.fonts.resolve(face, ch);
+                let font = c.fonts.face_slot(face, slot);
+                let scaled = font.as_scaled(c.fonts.scale_slot(face, slot, px));
+                if let Some((ps, p)) = prev {
+                    if ps == slot {
+                        w += scaled.kern(p, id);
+                    }
                 }
                 w += scaled.h_advance(id);
-                prev = Some(id);
+                prev = Some((slot, id));
             }
             w / self.density
         })
@@ -2508,38 +2747,43 @@ impl<'a> Ui<'a> {
         }
         let mut quads = with_cache(atlas, |c| std::mem::take(&mut c.glyph_scratch));
         quads.clear();
-        let width = with_cache(atlas, |c| {
-            let scale = c.fonts.scale(face, px);
+        let (width, draw_shadow) = with_cache(atlas, |c| {
+            let is_mc = c.fonts.mode == UiFont::Minecraft;
+            let primary_scale = c.fonts.scale(face, px);
             let (ascent, descent) = {
-                let f = c.fonts.face(face).as_scaled(scale);
+                let f = c.fonts.face(face).as_scaled(primary_scale);
                 (f.ascent(), f.descent())
             };
             let baseline = (y0 + ((box_px - (ascent - descent)) / 2.0 + ascent)).round();
             let mut pen = x0;
-            let mut prev = None;
+            let mut prev: Option<(u8, ab_glyph::GlyphId)> = None;
             for ch in text.chars() {
-                let (id, advance, kern) = {
-                    let font = c.fonts.face(face);
-                    let id = font.glyph_id(ch);
+                let (slot, id, advance, kern) = {
+                    let (slot, id) = c.fonts.resolve(face, ch);
+                    let font = c.fonts.face_slot(face, slot);
+                    let scale = c.fonts.scale_slot(face, slot, px);
                     let f = font.as_scaled(scale);
-                    (id, f.h_advance(id), prev.map_or(0.0, |p| f.kern(p, id)))
+                    let k = prev
+                        .filter(|&(ps, _)| ps == slot)
+                        .map_or(0.0, |(_, p)| f.kern(p, id));
+                    (slot, id, f.h_advance(id), k)
                 };
                 pen += kern;
                 if real && !ch.is_whitespace() {
-                    let g = c.glyph(atlas, face, id, px);
+                    let g = c.glyph(atlas, face, slot, id, px);
                     if let Some(rect) = g.rect {
                         quads.push(((pen + g.left).round(), (baseline + g.top).round(), rect));
                     }
                 }
                 pen += advance;
-                prev = Some(id);
+                prev = Some((slot, id));
             }
-            (pen - x0) / density
+            ((pen - x0) / density, is_mc)
         });
-        // Authentic Minecraft crisp pixel drop-shadow for light/bright text so labels
-        // pop cleanly over both dark panels and translucent world/panorama backdrops.
+        // Authentic Minecraft crisp pixel drop-shadow only in Minecraft Font mode;
+        // System Font stays clean and light like native Android UI.
         let a_u8 = (color >> 24) & 0xff;
-        if a_u8 >= 96 {
+        if draw_shadow && a_u8 >= 96 {
             let r = (color & 0xff) as f32 / 255.0;
             let g = ((color >> 8) & 0xff) as f32 / 255.0;
             let b = ((color >> 16) & 0xff) as f32 / 255.0;
