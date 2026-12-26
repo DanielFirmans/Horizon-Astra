@@ -403,6 +403,7 @@ impl Launcher {
             self.home.join("installer")
         };
         // Discover the adapter limit before packing any shared sprites.
+        log::info!("Launcher::open: creating initial graphics renderer");
         let mut renderer = game::android_loading_renderer(
             window.clone(),
             false,
@@ -415,12 +416,21 @@ impl Launcher {
                 horizon_client::graphics::GraphicsApi::Auto
             },
         )?;
+        log::info!(
+            "Launcher::open: building HUD atlas from {}",
+            atlas_root.display()
+        );
         let atlas_src = horizon_client::resource_source::ResourceSource::directory(atlas_root.clone());
         let gui = game::UiResources {
             atlas: HudAtlas::build(&atlas_src)?,
             panorama: Arc::new(horizon_client::gfx::panorama::Faces::colour([0; 4])),
             splashes: Arc::from(""),
         };
+        // Hand the live ANativeWindow surface to the replacement renderer instead of
+        // creating a second VkSurfaceKHR/EGLSurface on the same window (which fails
+        // with VK_ERROR_NATIVE_WINDOW_IN_USE_KHR / EGL_BAD_ALLOC on Android).
+        renderer.release_surface();
+        log::info!("Launcher::open: rebuilding launcher renderer with HUD atlas");
         renderer = game::android_loading_renderer(
             window.clone(),
             false,
@@ -444,6 +454,7 @@ impl Launcher {
                 horizon_client::graphics::PresentMode::Fifo
             },
         );
+        log::info!("Launcher::open: renderer ready");
         self.renderer = Some(renderer);
         self.window = Some(window);
         self.gui = Some(gui);
