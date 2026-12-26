@@ -4,7 +4,7 @@
 //! Control Hub Launcher button (with confirmation dialog) onto Game's unified HUD & input paths.
 use super::*;
 use crate::touch_ui::InGameMenuAction;
-use winit::event::{DeviceId, ElementState, MouseScrollDelta, Touch, TouchPhase};
+use winit::event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, Touch, TouchPhase};
 
 pub use resource_tables::UiResources;
 
@@ -105,13 +105,18 @@ impl Game<'_> {
     }
 
     /// Routes touch events on Android to the floating K/M/... buttons & Control Hub first.
-    /// Returns `true` when the touch was consumed by the overlay.
+    /// Touches outside the overlay are forwarded as left-mouse pointer events so Minecraft
+    /// menus, buttons, sliders, and inventory UI respond to touch.
     #[cfg(target_os = "android")]
     pub(super) fn android_handle_touch(
         &mut self,
         event_loop: &dyn event_loop::EventLoopCtl,
         touch: Touch,
     ) -> bool {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        const NO_TOUCH: u64 = u64::MAX;
+        static ACTIVE_UI_TOUCH: AtomicU64 = AtomicU64::new(NO_TOUCH);
+
         let size = self
             .window
             .as_ref()
@@ -133,10 +138,93 @@ impl Game<'_> {
             p_gui,
             &mut self.android_touch_controls.settings,
         ) {
+            // If an overlay grabbed input while a Minecraft UI touch was held, release it cleanly.
+            if ACTIVE_UI_TOUCH.swap(NO_TOUCH, Ordering::AcqRel) != NO_TOUCH {
+                self.handle_window_event_inner(
+                    event_loop,
+                    WindowEvent::MouseInput {
+                        device_id: DeviceId::dummy(),
+                        state: ElementState::Released,
+                        button: MouseButton::Left,
+                    },
+                );
+            }
             self.android_apply_menu_action(event_loop, action);
             return true;
         }
-        false
+        if self.android_touch_busy() {
+            if ACTIVE_UI_TOUCH.swap(NO_TOUCH, Ordering::AcqRel) != NO_TOUCH {
+                self.handle_window_event_inner(
+                    event_loop,
+                    WindowEvent::MouseInput {
+                        device_id: DeviceId::dummy(),
+                        state: ElementState::Released,
+                        button: MouseButton::Left,
+                    },
+                );
+            }
+            return true;
+        }
+        match touch.phase {
+            TouchPhase::Started => {
+                if ACTIVE_UI_TOUCH
+                    .compare_exchange(NO_TOUCH, touch.id, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+                {
+                    self.handle_window_event_inner(
+                        event_loop,
+                        WindowEvent::CursorMoved {
+                            device_id: DeviceId::dummy(),
+                            position: touch.location,
+                        },
+                    );
+                    self.handle_window_event_inner(
+                        event_loop,
+                        WindowEvent::MouseInput {
+                            device_id: DeviceId::dummy(),
+                            state: ElementState::Pressed,
+                            button: MouseButton::Left,
+                        },
+                    );
+                }
+                true
+            }
+            TouchPhase::Moved => {
+                if ACTIVE_UI_TOUCH.load(Ordering::Acquire) == touch.id {
+                    self.handle_window_event_inner(
+                        event_loop,
+                        WindowEvent::CursorMoved {
+                            device_id: DeviceId::dummy(),
+                            position: touch.location,
+                        },
+                    );
+                }
+                true
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                if ACTIVE_UI_TOUCH
+                    .compare_exchange(touch.id, NO_TOUCH, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+                {
+                    self.handle_window_event_inner(
+                        event_loop,
+                        WindowEvent::CursorMoved {
+                            device_id: DeviceId::dummy(),
+                            position: touch.location,
+                        },
+                    );
+                    self.handle_window_event_inner(
+                        event_loop,
+                        WindowEvent::MouseInput {
+                            device_id: DeviceId::dummy(),
+                            state: ElementState::Released,
+                            button: MouseButton::Left,
+                        },
+                    );
+                }
+                true
+            }
+        }
     }
 
     #[cfg(target_os = "android")]

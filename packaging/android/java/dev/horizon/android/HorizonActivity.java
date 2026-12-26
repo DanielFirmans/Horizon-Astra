@@ -40,6 +40,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
         if (window != null) {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
+        applyImmersiveSticky();
         applyPerformanceMode(true);
         applyGameState(true);
         registerPlatformListeners();
@@ -111,6 +112,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
 
     public void firstFrame() {
         firstFrameShown = true;
+        applyImmersiveSticky();
         applyGameState(false);
         NativeMods.started(this);
         askModPermissions();
@@ -176,6 +178,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
 
     @Override protected void onResume() {
         super.onResume();
+        applyImmersiveSticky();
         applyPerformanceMode(true);
         applyGameState(!firstFrameShown);
         pushDisplayRotation();
@@ -215,10 +218,58 @@ public final class HorizonActivity extends android.app.NativeActivity {
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
+            applyImmersiveSticky();
             applyPerformanceMode(true);
             pushDisplayRotation();
             applyHighRefreshRate(this, preferredRefreshHz);
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyImmersiveSticky() {
+        final android.view.Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        runOnUiThread(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                                android.view.WindowManager.LayoutParams lp = window.getAttributes();
+                                lp.layoutInDisplayCutoutMode =
+                                        android.view.WindowManager.LayoutParams
+                                                .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                                window.setAttributes(lp);
+                            }
+                            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                                window.setDecorFitsSystemWindows(false);
+                                android.view.WindowInsetsController controller =
+                                        window.getInsetsController();
+                                if (controller != null) {
+                                    controller.setSystemBarsBehavior(
+                                            android.view.WindowInsetsController
+                                                    .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                                    controller.hide(android.view.WindowInsets.Type.systemBars());
+                                }
+                            } else {
+                                window.getDecorView()
+                                        .setSystemUiVisibility(
+                                                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                                        | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                                        | android.view.View
+                                                                .SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                                        | android.view.View
+                                                                .SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                                        | android.view.View
+                                                                .SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                                        | android.view.View
+                                                                .SYSTEM_UI_FLAG_FULLSCREEN);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                });
     }
 
     private android.view.Display resolveDisplay() {

@@ -358,8 +358,9 @@ impl Launcher {
         }
     }
     pub(super) fn configure_screen(&self) {
+        let immersive = self.game.is_some() || self.catalog.config.screen.immersive;
         crate::native_ime::configure_screen(
-            self.catalog.config.screen.immersive,
+            immersive,
             self.catalog.config.screen.avoid_cutout,
         );
         winit::platform::android::set_native_content_aspect(
