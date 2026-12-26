@@ -9,7 +9,7 @@ pub struct Index {
     forward: Vec<BlockState>,
     reverse: std::collections::HashMap<mod_api::BlockKey, Vec<Option<BlockStateId>>>,
 }
-thread_local! {
+horizon_core::horizon_tls! {
     static INDEX: RefCell<Option<Arc<Index>>> = const { RefCell::new(None) };
 }
 

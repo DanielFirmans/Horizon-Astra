@@ -147,7 +147,7 @@ use winit::{
     platform::android::{EventLoopBuilderExtAndroid, activity::AndroidApp},
 };
 
-thread_local! {
+horizon_core::horizon_tls! {
     static APP: RefCell<Option<AndroidApp>> = const { RefCell::new(None) };
 }
 
@@ -252,7 +252,11 @@ fn android_main(app: AndroidApp) {
         return;
     };
     horizon_client::android_runtime::configure_cache_dir(cache.clone());
+    unsafe {
+        std::env::set_var("TMPDIR", &cache);
+    }
     crate::official_install::configure_download_cache_dir(cache);
+    horizon_client::android_runtime::install_open_url(platform::open_url);
     horizon_client::android_runtime::install_clipboard(
         horizon_client::android_runtime::ClipboardHooks {
             get: platform::clipboard_get,
@@ -275,6 +279,9 @@ fn android_main(app: AndroidApp) {
                         }
                         horizon_client::android_osk::Output::Text(t) => {
                             Some(horizon_client::android_runtime::ImeEvent::Text(t))
+                        }
+                        horizon_client::android_osk::Output::Close => {
+                            Some(horizon_client::android_runtime::ImeEvent::Close)
                         }
                         _ => None,
                     })

@@ -567,7 +567,7 @@ impl FinderBuffers {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static TLS_BUFFERS: std::cell::RefCell<FinderBuffers> = std::cell::RefCell::new(FinderBuffers::new());
 }
 

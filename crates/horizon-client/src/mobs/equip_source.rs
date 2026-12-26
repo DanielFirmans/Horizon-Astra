@@ -2,7 +2,7 @@
 use super::decision::EquipStamp;
 use crate::items::ItemStack;
 use std::{cell::RefCell, collections::HashMap, ops::Deref};
-thread_local! { static SOURCES: RefCell<HashMap<usize,Option<EquipStamp>>> = RefCell::default(); }
+horizon_core::horizon_tls! { static SOURCES: RefCell<HashMap<usize,Option<EquipStamp>>> = RefCell::default(); }
 pub(super) fn publish(address: usize, stamp: Option<EquipStamp>) {
     SOURCES.with(|sources| {
         sources.borrow_mut().insert(address, stamp);

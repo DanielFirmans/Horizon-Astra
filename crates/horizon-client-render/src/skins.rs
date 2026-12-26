@@ -219,7 +219,7 @@ impl<K: Eq + std::hash::Hash, V> SkinMemo<K, V> {
         self.bytes += bytes;
     }
 }
-thread_local! {
+horizon_core::horizon_tls! {
     static UNPACKED: std::cell::RefCell<SkinMemo<(String, u8), Textures>> =
         std::cell::RefCell::default();
     static LOCATIONS: std::cell::RefCell<SkinMemo<(String, String), String>> =

@@ -8,7 +8,7 @@ pub use mod_vocab::content::crash::{
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The native mod hook this thread is inside, for the panic hook to name.
 
     /// The converted package this thread is executing, for the panic hook to name.

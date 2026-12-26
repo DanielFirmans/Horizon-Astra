@@ -2276,7 +2276,7 @@ struct Failure {
 /// The place of the last panic of every thread that runs a plan.
 static PANICS: Mutex<Vec<(std::thread::ThreadId, String)>> = Mutex::new(Vec::new());
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// This thread runs a plan of the shrinker, whose failures are not printed.
     static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

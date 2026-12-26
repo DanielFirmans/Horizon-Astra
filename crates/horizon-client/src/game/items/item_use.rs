@@ -13,7 +13,7 @@ use horizon_client::{
 };
 use horizon_core::use_animation::UseAnimation;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static IN_USE_ANIMATION_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

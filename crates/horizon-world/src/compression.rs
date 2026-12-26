@@ -118,7 +118,7 @@ impl Compression {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// This thread's zlib inflater, reset for each chunk instead of a new
     /// one (and its window) allocated every time.
     static INFLATER: std::cell::RefCell<Option<Decompress>> = const { std::cell::RefCell::new(None) };

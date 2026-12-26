@@ -92,7 +92,7 @@ struct Scopes {
     current: Option<usize>,
     free: Option<usize>,
 }
-thread_local! { static ACTIVE: RefCell<Scopes> = RefCell::new(Scopes::default()); }
+horizon_core::horizon_tls! { static ACTIVE: RefCell<Scopes> = RefCell::new(Scopes::default()); }
 // exhaustive: wasm boundary plumbing that generated code builds field by field
 /// A detached value lease. It never installs a codec or attests a native call root.
 /// Its lifetime is independent of the active resource scopes.

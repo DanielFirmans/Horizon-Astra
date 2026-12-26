@@ -887,7 +887,7 @@ pub const fn layout_mix(mut hash: u64, child: u64) -> u64 {
     hash
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The revision [`layout`](Wire::layout) describes.
     static LAYOUT_REVISION: std::cell::Cell<u32> = const { std::cell::Cell::new(REVISION) };
 }
@@ -916,7 +916,7 @@ pub fn layouts_of<R>(revision: u32, describe: impl FnOnce() -> R) -> R {
 /// Whether `T` has parts that `revision` lacks; an error for one that holds a resource too, whose
 /// bytes can't be compared.
 fn grown<T: Wire>(revision: u32) -> Result<bool, WireError> {
-    thread_local! {
+    horizon_core::horizon_tls! {
         static GROWN: std::cell::RefCell<HashMap<(&'static str, u32), Result<bool, WireError>>> =
             std::cell::RefCell::default();
     }
@@ -935,7 +935,7 @@ fn grown<T: Wire>(revision: u32) -> Result<bool, WireError> {
     grown
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Set while a layout walk (`resource_layout`) reaches a resource handle's encoding.
     static RESOURCE_REACHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

@@ -2,7 +2,7 @@
 //! skip building what a mod built before it would never be sent.
 use std::cell::Cell;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The calling mod's id and its revision.
     static SERVING: Cell<Option<(Option<&'static str>, u32)>> = const { Cell::new(None) };
 }

@@ -9,7 +9,7 @@ use horizon_world::{
 };
 use std::cell::RefCell;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Shapes collected for one step, reused across ticks like
     /// `world_movement::MOVE_SHAPES` (which this step no longer goes through).
     static COLLIDE_SHAPES: RefCell<Vec<VoxelShape>> = const { RefCell::new(Vec::new()) };

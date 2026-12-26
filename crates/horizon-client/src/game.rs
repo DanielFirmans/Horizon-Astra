@@ -10112,6 +10112,7 @@ impl Game<'_> {
             self.android_draw_touch_overlay(&mut hud);
             static FIRST_GAME_HUD: std::sync::Once = std::sync::Once::new();
             FIRST_GAME_HUD.call_once(|| {
+                horizon_client_render::android_runtime::mark_game_first_frame();
                 horizon_client_render::android_runtime::note_phase("game.first_frame");
                 log::info!("Horizon: first App::Ready(Game) HUD frame built");
             });

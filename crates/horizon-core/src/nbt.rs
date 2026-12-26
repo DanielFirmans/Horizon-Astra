@@ -39,7 +39,7 @@ impl From<&str> for JavaString {
 /// `key` in UTF-16 in a buffer kept per thread, to search a compound
 /// without allocating a key every time.
 fn with_key<R>(key: &str, f: impl FnOnce(&JavaString) -> R) -> R {
-    thread_local! {
+    crate::horizon_tls! {
         static KEY: std::cell::RefCell<JavaString> = Default::default();
     }
     KEY.with_borrow_mut(|units| {

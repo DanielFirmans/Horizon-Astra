@@ -14,7 +14,7 @@ struct Evaluator {
     changed: Vec<(BlockPos, Orientation)>,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static EVALUATORS: RefCell<Vec<Evaluator>> = const { RefCell::new(Vec::new()) };
 }
 

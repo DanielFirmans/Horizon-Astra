@@ -51,7 +51,7 @@ pub type CustomHolderSetKinds = BTreeMap<String, Arc<dyn CustomHolderSetKind>>;
 static MOD_HOLDER_SET_KINDS: OnceLock<CustomHolderSetKinds> = OnceLock::new();
 static EMPTY_KINDS: CustomHolderSetKinds = BTreeMap::new();
 
-thread_local! {
+horizon_core::horizon_tls! {
     static SCOPED_KINDS: RefCell<Option<Arc<CustomHolderSetKinds>>> = const { RefCell::new(None) };
 }
 

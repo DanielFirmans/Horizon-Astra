@@ -123,14 +123,29 @@ impl AuthSession {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 static CURRENT: OnceLock<Arc<AuthSession>> = OnceLock::new();
+#[cfg(target_os = "android")]
+static CURRENT: std::sync::RwLock<Option<Arc<AuthSession>>> = std::sync::RwLock::new(None);
 
-/// The account this game was started with (set once at start).
+/// The account this game was started with (set once at start on desktop;
+/// replaceable on Android where launcher and game share one process).
 pub fn set_current(session: AuthSession) {
+    #[cfg(not(target_os = "android"))]
     let _ = CURRENT.set(Arc::new(session));
+    #[cfg(target_os = "android")]
+    {
+        *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(session));
+    }
 }
 pub fn current() -> Option<Arc<AuthSession>> {
-    CURRENT.get().cloned()
+    #[cfg(not(target_os = "android"))]
+    return CURRENT.get().cloned();
+    #[cfg(target_os = "android")]
+    return CURRENT
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
 }
 
 /// The longest wait a `Retry-After` header may ask for: enough for the
@@ -1220,4 +1235,9 @@ mod tests {
     }
 }
 
-pub fn clear_current() {}
+pub fn clear_current() {
+    #[cfg(target_os = "android")]
+    {
+        *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}

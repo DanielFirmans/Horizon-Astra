@@ -99,7 +99,7 @@ impl Drop for Runtime {
         self.close_hint();
     }
 }
-thread_local! {static STATE:RefCell<Runtime>=RefCell::new(Runtime::default());}
+horizon_core::horizon_tls! {static STATE:RefCell<Runtime>=RefCell::new(Runtime::default());}
 impl Runtime {
     fn close_hint(&mut self) {
         if !self.session.is_null() {

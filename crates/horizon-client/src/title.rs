@@ -2601,11 +2601,18 @@ impl Title {
             .optimize_after_backup
             .as_ref()
             .map(|(_, lock)| lock.clone());
-        std::thread::spawn(move || {
+        let job = move || {
             let result = world_management::backup_with_session(&saves, &folder, lock)
                 .map_err(|e| e.to_string());
             let _ = send.send(result);
-        });
+        };
+        #[cfg(target_os = "android")]
+        let _ = std::thread::Builder::new()
+            .name("world-backup".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(job);
+        #[cfg(not(target_os = "android"))]
+        std::thread::spawn(job);
         self.backup_shown.set(false);
         self.backup = Some(receive);
         self.set_mode(Mode::Backup { world });

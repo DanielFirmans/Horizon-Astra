@@ -53,7 +53,7 @@ impl Drop for RestoreSeeds {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// This thread's uniquifier under `HORIZON_TEST_SEEDS`.
     static THREAD_UNIQUIFIER: std::cell::Cell<i64> = const { std::cell::Cell::new(UNIQUIFIER_START) };
     /// New randoms created by a grouped mob turn must follow the same list order as level draws.

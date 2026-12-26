@@ -57,7 +57,7 @@ struct State {
     writes: VecDeque<PositionWrite>,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 

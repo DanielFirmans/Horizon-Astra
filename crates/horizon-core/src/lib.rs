@@ -4,6 +4,7 @@
 //! listed in docs/rust-parity.md; the rest of vanilla remains unimplemented.
 #![forbid(unsafe_code)]
 
+pub mod android_tls;
 pub mod player_texture;
 pub mod arm_pose;
 pub mod background_writes;

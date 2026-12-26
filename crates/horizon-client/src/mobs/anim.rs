@@ -165,7 +165,7 @@ impl Clone for Poses {
 }
 /// Per-thread base for [`Poses::version`] so version bumps need no atomics.
 static NEXT_THREAD_BASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-thread_local! {
+horizon_core::horizon_tls! {
     /// Spare `Poses` for [`Poses::pooled`].
     static POOL: std::cell::RefCell<Vec<Poses>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Thread-local monotonic version counter seeded with a unique high prefix.

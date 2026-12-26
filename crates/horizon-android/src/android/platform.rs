@@ -24,7 +24,7 @@ static ROTATION_LISTENER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static INPUT_DEVICES_DIRTY: AtomicBool = AtomicBool::new(true);
 static INPUT_LISTENER_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-thread_local! {
+horizon_core::horizon_tls! {
     static EDIT: RefCell<Option<String>> = const { RefCell::new(None) };
     static MULTILINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static VIBRATOR: RefCell<Option<Option<GlobalRef>>> = const { RefCell::new(None) };
@@ -612,7 +612,12 @@ pub fn show_multiline(text: &str) {
 }
 fn show_editor(text: &str, multiline: bool) {
     MULTILINE.with(|mode| mode.set(multiline));
-    if crate::native_ime::show(text) {
+    let shown = if multiline {
+        crate::native_ime::show_multiline(text)
+    } else {
+        crate::native_ime::show(text)
+    };
+    if shown {
         EDIT.with(|e| *e.borrow_mut() = Some(text.into()));
     } else {
         log::warn!("Android system keyboard is unavailable");
@@ -762,7 +767,7 @@ pub fn poll_gamepad_connections() {
             return;
         }
     } else {
-        thread_local! { static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
+        horizon_core::horizon_tls! { static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
         if !LAST.with(|last| {
             if last
                 .get()
@@ -777,7 +782,7 @@ pub fn poll_gamepad_connections() {
             return;
         }
     }
-    thread_local! { static LAST_IDS: std::cell::RefCell<Option<(Vec<i32>, Vec<i32>)>> = const { std::cell::RefCell::new(None) }; }
+    horizon_core::horizon_tls! { static LAST_IDS: std::cell::RefCell<Option<(Vec<i32>, Vec<i32>)>> = const { std::cell::RefCell::new(None) }; }
     let ids = with_context(|env, _| {
         let ids = env
             .call_static_method("android/view/InputDevice", "getDeviceIds", "()[I", &[])?
@@ -861,7 +866,7 @@ pub fn display_rotation() -> i32 {
     if ROTATION_LISTENER_ACTIVE.load(Ordering::Acquire) {
         return CACHED_ROTATION.load(Ordering::Relaxed).max(0);
     }
-    thread_local! { static LAST_POLL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
+    horizon_core::horizon_tls! { static LAST_POLL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
     let cached = CACHED_ROTATION.load(Ordering::Relaxed);
     if cached >= 0
         && LAST_POLL.with(|last| {

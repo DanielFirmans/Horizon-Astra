@@ -1,7 +1,7 @@
 //! Call-stack recursion boundary shared by ordinary and explicit consume effects.
 use std::cell::RefCell;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static ACTIVE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 

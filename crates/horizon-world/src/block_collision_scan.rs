@@ -216,7 +216,7 @@ struct SectionFacts {
 const MOVED_SHAPES: usize = 512;
 type MovedShapeEntry = (BlockPos, VoxelShape, Rc<VoxelShape>);
 type MovedShapes = [Option<MovedShapeEntry>; MOVED_SHAPES];
-thread_local! {
+horizon_core::horizon_tls! {
     static MOVED_NON_FULL: std::cell::RefCell<Box<MovedShapes>> =
         std::cell::RefCell::new(
             std::iter::repeat_with(|| None)

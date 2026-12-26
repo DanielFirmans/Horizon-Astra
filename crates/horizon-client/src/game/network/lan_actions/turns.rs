@@ -1,6 +1,6 @@
 use super::*;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Name buffers of finished turns, for the next turn's `lan_acting_name` (`acting_name`, `keep_name`): a turn
     /// copied the guest's name into a new `String` and dropped it at its end.
     static NAME_BUFFERS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };

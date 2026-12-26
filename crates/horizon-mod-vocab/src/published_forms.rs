@@ -251,7 +251,7 @@ pub struct Screen {
     pub unplaced: [bool; 2],
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// What came in the last [`Screen`] a wasm mod answered a screen hook with. The hook's own
     /// type has no place for it, so it waits here for [`answered_screen`].
     static ANSWERED: RefCell<crate::ScreenExtras> = RefCell::default();

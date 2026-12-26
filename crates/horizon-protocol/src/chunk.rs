@@ -238,7 +238,7 @@ impl Paletted {
         // value range (registry ids are small), kept per thread and cleared
         // after use, with the previous value remembered, since neighbouring
         // blocks repeat.
-        thread_local! {
+        horizon_core::horizon_tls! {
             static INDEX: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
         }
         let max = values.iter().copied().max().unwrap_or(0);

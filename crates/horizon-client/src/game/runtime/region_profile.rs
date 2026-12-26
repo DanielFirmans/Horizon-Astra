@@ -52,7 +52,7 @@ struct Worker {
     cpu: [Duration; PHASES.len()],
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static WORKER: std::cell::RefCell<Worker> = std::cell::RefCell::default();
 }
 

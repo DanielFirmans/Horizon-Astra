@@ -170,7 +170,7 @@ struct Scratch {
 
 const INDIRECT_PICK: u32 = u32::MAX;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static SCRATCH: RefCell<Scratch> = const {
         RefCell::new(Scratch {
             materials: Palette::new(),

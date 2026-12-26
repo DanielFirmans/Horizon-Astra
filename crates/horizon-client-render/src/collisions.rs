@@ -102,7 +102,7 @@ fn strider_liquid_shape() -> VoxelShape {
 }
 
 // Vanilla scopes this direction to Entity.move while a piston pushes it.
-thread_local! {
+horizon_core::horizon_tls! {
     static PISTON_NOCLIP: std::cell::Cell<Option<horizon_core::geometry::Direction>> = const { std::cell::Cell::new(None) };
 }
 

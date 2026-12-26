@@ -54,7 +54,7 @@ struct Scope {
     language: Arc<Language>,
     missed: Vec<String>,
 }
-thread_local! {
+horizon_core::horizon_tls! {
     static SCOPE: RefCell<Option<Scope>> = const { RefCell::new(None) };
 }
 /// The current language's `bidirectional`, read for every drawn string.
@@ -62,7 +62,7 @@ static BIDIRECTIONAL: AtomicBool = AtomicBool::new(false);
 /// Counts the languages set (`set`): another count is another language, so text looked up
 /// before it may read otherwise.
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-thread_local! {
+horizon_core::horizon_tls! {
     /// Counts the scopes this thread entered and left (`scoped`), which no other thread sees.
     static SCOPE_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -472,7 +472,7 @@ struct IsolatedPublication {
 }
 
 #[cfg(any(test, feature = "test-language-publication"))]
-thread_local! {
+horizon_core::horizon_tls! {
     static PUBLICATION: RefCell<Option<IsolatedPublication>> = const { RefCell::new(None) };
 }
 

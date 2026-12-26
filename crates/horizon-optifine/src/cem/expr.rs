@@ -151,7 +151,7 @@ fn wrap(x: f32, turn: f32) -> f32 {
 
 const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The unseeded `random()` sequence: every thread starts somewhere else, every launch too.
     static RANDOM: Cell<u64> = Cell::new(random_start());
 }
@@ -674,7 +674,7 @@ pub fn compile(src: &str, resolve: &mut dyn FnMut(&str) -> Option<u32>) -> Resul
     })
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The stack of programs too deep for `STACK`, grown once and kept.
     static DEEP: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
 }

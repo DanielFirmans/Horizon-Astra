@@ -130,21 +130,26 @@ impl Game<'_> {
             || self.android_touch_ui.active_modal_token().is_some()
     }
 
-    /// Pumps edits from Android's soft keyboard (IME) into the focused Minecraft text field.
+    /// Pumps edits from Android's soft keyboard (IME) into the focused Minecraft text field
+    /// using `Game::text_entry`, which covers Title, Create World, Add Server, Chat, Sign, Book,
+    /// Search, Anvil, and Dialog inputs uniformly.
     #[cfg(target_os = "android")]
     pub(super) fn android_poll_ime(&mut self) {
         for event in horizon_client_render::android_runtime::ime_poll() {
             match event {
                 horizon_client_render::android_runtime::ImeEvent::Backspace => {
-                    self.android_tap_key(KeyCode::Backspace);
+                    let _ = self.text_entry(super::text_entry::TextEntry::Backspace);
                 }
                 horizon_client_render::android_runtime::ImeEvent::Enter => {
-                    self.android_tap_key(KeyCode::Enter);
+                    let _ = self.text_entry(super::text_entry::TextEntry::Enter);
                 }
                 horizon_client_render::android_runtime::ImeEvent::Text(text) => {
                     if self.text_field_focused() {
                         self.ime_commit(&text);
                     }
+                }
+                horizon_client_render::android_runtime::ImeEvent::Close => {
+                    self.ime_allowed = false;
                 }
             }
         }
@@ -175,11 +180,15 @@ impl Game<'_> {
         static ACTIVE_UI_TOUCH: AtomicU64 = AtomicU64::new(NO_TOUCH);
 
         let size = self
-            .window
+            .renderer
             .as_ref()
-            .map(|w| {
-                let s = w.inner_size();
-                [s.width.max(1), s.height.max(1)]
+            .filter(|r| r.config.width > 0 && r.config.height > 0)
+            .map(|r| [r.config.width, r.config.height])
+            .or_else(|| {
+                self.window.as_ref().map(|w| {
+                    let s = w.inner_size();
+                    [s.width.max(1), s.height.max(1)]
+                })
             })
             .unwrap_or([1280, 720]);
         let mut scratch = HudBatch::new(size, self.settings.gui_scale_inputs());
@@ -419,9 +428,10 @@ impl Game<'_> {
                     .map(|e| e.value)
                     .unwrap_or_default();
                 horizon_client_render::android_runtime::ime_show(&initial);
+                self.ime_allowed = true;
             }
             InGameMenuAction::TriggerKey(key) => {
-                self.android_tap_key(key);
+                self.android_tap_key(event_loop, key);
             }
             InGameMenuAction::SendCustomInput(token) => {
                 self.android_send_custom_input(event_loop, &token);
@@ -480,12 +490,92 @@ impl Game<'_> {
             return;
         }
         if let Some(key) = horizon_client::keybinds::key_code(resolved) {
-            self.android_tap_key(key);
+            self.android_tap_key(event_loop, key);
         }
     }
 
     #[cfg(target_os = "android")]
-    fn android_tap_key(&mut self, key: KeyCode) {
+    fn android_tap_key(
+        &mut self,
+        event_loop: &dyn event_loop::EventLoopCtl,
+        key: KeyCode,
+    ) {
+        let shift = self.has_shift_down();
+        if self.text_field_focused() {
+            match key {
+                KeyCode::Backspace => {
+                    let _ = self.text_entry(super::text_entry::TextEntry::Backspace);
+                    return;
+                }
+                KeyCode::Enter | KeyCode::NumpadEnter => {
+                    let _ = self.text_entry(super::text_entry::TextEntry::Enter);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if self.title_input_active() {
+            let size = self
+                .renderer
+                .as_ref()
+                .filter(|r| r.config.width > 0 && r.config.height > 0)
+                .map(|r| [r.config.width, r.config.height])
+                .unwrap_or([1280, 720]);
+            let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+            let (w, h) = (batch.width, batch.height);
+            match key {
+                KeyCode::Backspace
+                | KeyCode::Delete
+                | KeyCode::ArrowLeft
+                | KeyCode::ArrowRight
+                | KeyCode::Home
+                | KeyCode::End
+                    if self.title.as_mut().is_some_and(|t| t.has_caret_field()) =>
+                {
+                    self.title_caret_key(key);
+                    return;
+                }
+                KeyCode::Backspace => {
+                    self.title_edit(None, true);
+                    return;
+                }
+                KeyCode::Enter | KeyCode::NumpadEnter => {
+                    let (action, sound) = self
+                        .title
+                        .as_mut()
+                        .map_or((horizon_client::title::Action::None, false), |t| {
+                            t.confirm_key_size((w, h))
+                        });
+                    self.save_title_options();
+                    if sound {
+                        self.audio.play_button_click();
+                    }
+                    let _ = self.title_action(event_loop, action);
+                    return;
+                }
+                KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight => {
+                    if let Some(t) = self.title.as_mut() {
+                        t.arrow_key(key, (w, h), shift);
+                    }
+                    return;
+                }
+                KeyCode::Tab => {
+                    if let Some(t) = self.title.as_mut() {
+                        t.tab_dir(shift, (w, h));
+                    }
+                    return;
+                }
+                KeyCode::Escape => {
+                    if let Some(t) = self.title.as_mut() {
+                        t.escape();
+                        let _ = self.reopen_data_packs(event_loop);
+                    }
+                    self.save_title_options();
+                    return;
+                }
+                _ => {}
+            }
+        }
         self.physical_keys.insert(key);
         let _ = self.key_pressed(key, key);
         self.physical_keys.remove(&key);

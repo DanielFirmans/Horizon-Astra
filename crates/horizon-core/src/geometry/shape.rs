@@ -17,7 +17,7 @@ pub use rotate::ShapeRotation;
 const ID_CHUNK_SIZE: u64 = 1 << 20;
 static NEXT_SINGLE_ID_CHUNK: AtomicU64 = AtomicU64::new(ID_CHUNK_SIZE);
 
-thread_local! {
+crate::horizon_tls! {
     static LOCAL_SINGLE_ID: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
 }
 

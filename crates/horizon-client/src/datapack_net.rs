@@ -25,7 +25,7 @@ static SERVED: Held = Mutex::new(None);
 static RECEIVED: Held = Mutex::new(None);
 
 #[cfg(feature = "test-publication-scope")]
-thread_local! {
+horizon_core::horizon_tls! {
     static SCOPED_SERVED: std::cell::RefCell<Option<Option<Arc<mod_api::DatapackRegistrySet>>>> = const { std::cell::RefCell::new(None) };
 }
 

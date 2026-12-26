@@ -33,7 +33,7 @@ impl Game<'_> {
 }
 
 // Flag set while `native_client_targeting` is executing on this thread.
-thread_local! {
+horizon_core::horizon_tls! {
     static CLIENT_TARGETING_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 

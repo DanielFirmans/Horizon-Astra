@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use super::*;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static PISTON_PUSH_REACTION_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 

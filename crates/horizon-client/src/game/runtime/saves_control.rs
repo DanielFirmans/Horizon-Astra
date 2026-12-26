@@ -98,7 +98,7 @@ impl Game<'_> {
                 let backups = title::world_management::backups_path(&saves);
                 // A big world takes a while to zip: off the game thread, as Make Backup does.
                 let reply = reply.clone();
-                std::thread::spawn(move || {
+                let job = move || {
                     let answer = match title::world_management::backup(&saves, &folder) {
                         Ok((_, bytes)) => {
                             json!({ "ok": true, "folder": folder, "backups": backups, "bytes": bytes })
@@ -106,7 +106,14 @@ impl Game<'_> {
                         Err(e) => json!({ "error": format!("backup of {folder} failed: {e}") }),
                     };
                     let _ = reply.send(answer.to_string());
-                });
+                };
+                #[cfg(target_os = "android")]
+                let _ = std::thread::Builder::new()
+                    .name("world-backup".into())
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn(job);
+                #[cfg(not(target_os = "android"))]
+                std::thread::spawn(job);
                 return Ok(Some(None));
             }
             "servers" => {

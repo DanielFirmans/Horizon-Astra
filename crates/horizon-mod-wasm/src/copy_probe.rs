@@ -5,7 +5,7 @@ pub struct Counts {
     pub to_guest_bytes: usize,
     pub from_guest_bytes: usize,
 }
-thread_local! { static COUNTS: Cell<Option<Counts>> = const { Cell::new(None) }; }
+horizon_core::horizon_tls! { static COUNTS: Cell<Option<Counts>> = const { Cell::new(None) }; }
 pub(crate) fn record(to_guest: bool, bytes: usize) {
     COUNTS.with(|cell| {
         if let Some(mut c) = cell.get() {

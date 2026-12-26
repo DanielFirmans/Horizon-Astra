@@ -7,7 +7,7 @@ use horizon_items::items::{ItemStack as EngineStack, Items};
 use mod_api::item::item_stack::{ItemStack as ApiStack, StackWriteError};
 use std::{cell::RefCell, sync::Arc};
 
-thread_local! {
+horizon_core::horizon_tls! {
     static MOD_HELD: RefCell<Option<Arc<FxHashSet<u64>>>> = const { RefCell::new(None) };
 }
 

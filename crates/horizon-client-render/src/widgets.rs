@@ -25,7 +25,7 @@ pub enum Cursor {
     Crosshair,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// `GuiGraphicsExtractor.requestCursor`: the last request since [`take_cursor`].
     static CURSOR: Cell<Cursor> = const { Cell::new(Cursor::Arrow) };
 }
@@ -126,7 +126,7 @@ impl Target {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Buttons drawn since the last `end_frame`, and the last frame's.
     static WIDGETS: RefCell<(Vec<Widget>, Vec<Widget>, u64)> = const { RefCell::new((Vec::new(), Vec::new(), 0)) };
     /// Every interactive rectangle (sliders, fields, list rows, the

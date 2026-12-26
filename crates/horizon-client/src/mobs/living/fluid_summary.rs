@@ -16,7 +16,7 @@ struct SectionFluid {
     wet: bool,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The fluid presence of the sections this thread asked about lately, by
     /// container uid. Uids start at 1, so an empty slot matches none.
     static SECTION_FLUIDS: RefCell<Box<[SectionFluid; FLUID_SECTIONS]>> =

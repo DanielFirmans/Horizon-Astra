@@ -53,8 +53,9 @@ zune-jpeg = { version = "0.4", default-features = false, features = ["std"] }
 rustix = { version = "1.1.6", default-features = false, features = ["std", "time", "fs"] }
 
 [features]
-default = ["audio"]
+default = ["audio", "horizon-extras"]
 audio = ["horizon-client/audio"]
+horizon-extras = ["horizon-client/horizon-extras"]
 
 [lints]
 workspace = true

@@ -2417,7 +2417,7 @@ fn predicate_grammar() -> Grammar<IV> {
     g
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static PREDICATE: Grammar<IV> = predicate_grammar();
 }
 /// ItemPredicateArgument.parse.

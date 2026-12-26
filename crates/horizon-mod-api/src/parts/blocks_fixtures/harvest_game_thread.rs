@@ -27,6 +27,6 @@ pub fn harvest_game_thread() {
     mark_game_thread();
 }
 
-std::thread_local! {
+horizon_core::horizon_tls! {
     static TOOL_SIMULATIONS: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
 }

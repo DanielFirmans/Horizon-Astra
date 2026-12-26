@@ -9,7 +9,7 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 /// Whether spans recorded for every thread also read the thread's CPU clock (two syscalls a span).
 /// Off while only the dedicated server's slow ring wants them: wall time is what a lag spike needs.
 static CPU: AtomicBool = AtomicBool::new(true);
-thread_local! {
+horizon_core::horizon_tls! {
     static SPANS: RefCell<Vec<Span>> = const { RefCell::new(Vec::new()) };
     /// Spans recorded on this thread alone, wall time only ([`record_here`]).
     static HERE: Cell<bool> = const { Cell::new(false) };

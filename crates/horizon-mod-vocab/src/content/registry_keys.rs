@@ -647,7 +647,7 @@ pub fn effect_owner(key: EffectKey) -> Option<&'static str> {
         .copied()
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static ACTIVE_TICK_EFFECTS: std::cell::RefCell<Vec<EffectKey>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }

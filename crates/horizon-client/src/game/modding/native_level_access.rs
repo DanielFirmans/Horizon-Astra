@@ -42,7 +42,7 @@ impl Request {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The requests of the server thread, by id.
     static REQUESTS: RefCell<HashMap<u64, Request>> = RefCell::new(HashMap::new());
     static NEXT_REQUEST: Cell<u64> = const { Cell::new(1) };

@@ -25,7 +25,7 @@ pub(super) enum NativeBlockReadError {
     InvalidState,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     // Like the key-to-state mapping, this snapshot belongs to the thread resolving the world.
     static BLOCK_TAGS: std::cell::RefCell<std::collections::HashMap<String, std::collections::HashSet<BlockKey>>> = Default::default();
 }

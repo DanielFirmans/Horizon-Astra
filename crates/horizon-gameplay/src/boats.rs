@@ -16,7 +16,7 @@ use horizon_core::{
 use std::{f32::consts::PI, sync::Arc};
 
 #[cfg(any(test, feature = "test-support"))]
-thread_local! {
+horizon_core::horizon_tls! {
     /// Counts `Boat::entity_type` calls, for the test that only subscribed blocks build a boat kind.
     #[doc(hidden)]
     pub static TYPE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

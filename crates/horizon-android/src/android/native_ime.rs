@@ -27,7 +27,7 @@ unsafe extern "C" {
     ) -> i32;
 }
 enum Command {
-    Show(String, bool),
+    Show(String, bool, bool),
     Hide,
     Poll,
     Capture(bool),
@@ -480,12 +480,19 @@ impl Ui {
                     crate::documents::picker_failed("No Android file save picker is available");
                 }
             }
-            Command::Show(text, secret) => {
+            Command::Show(text, secret, multiline) => {
+                let input_type = if secret {
+                    0x80081
+                } else if multiline {
+                    0x20001
+                } else {
+                    0x00001
+                };
                 env.call_method(
                     &self.edit,
                     "setInputType",
                     "(I)V",
-                    &[JValue::Int(if secret { 0x80081 } else { 0x20001 })],
+                    &[JValue::Int(input_type)],
                 )?;
                 let s = JObject::from(env.new_string(&text)?);
                 env.call_method(
@@ -749,18 +756,21 @@ fn callback_inner(ui: &Ui) -> i32 {
     1
 }
 pub fn show(text: &str) -> bool {
-    show_mode(text, false)
+    show_mode(text, false, false)
+}
+pub fn show_multiline(text: &str) -> bool {
+    show_mode(text, false, true)
 }
 pub fn show_secret(text: &str) -> bool {
-    show_mode(text, true)
+    show_mode(text, true, false)
 }
-fn show_mode(text: &str, secret: bool) -> bool {
+fn show_mode(text: &str, secret: bool, multiline: bool) -> bool {
     if let Some(ui) = UI.get().filter(|ui| !ui.failed.load(Ordering::Acquire)) {
         winit::platform::android::set_native_text_input_active(true);
         // Do not diff an earlier editor buffer while Show is queued on the UI thread.
         ui.ready.store(false, Ordering::Release);
         ui.active.store(true, Ordering::Release);
-        ui.enqueue(Command::Show(text.into(), secret));
+        ui.enqueue(Command::Show(text.into(), secret, multiline));
         true
     } else {
         false

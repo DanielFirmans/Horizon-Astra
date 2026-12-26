@@ -1576,7 +1576,12 @@ fn upload_created_world(
 /// chunks: the Realm generates them when the world first opens.
 fn create_temporary_world(world: &CreatedWorld) -> std::result::Result<PathBuf, String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
+    #[cfg(target_os = "android")]
+    let base = horizon_client_render::android_runtime::cache_dir()
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(target_os = "android"))]
+    let base = std::env::temp_dir();
+    let dir = base.join(format!(
         "horizon-realms-world-upload-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)

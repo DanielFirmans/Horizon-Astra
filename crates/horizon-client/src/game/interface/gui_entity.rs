@@ -56,7 +56,7 @@ struct Scratch {
     quads: Vec<SeenQuad>,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static SCRATCH: RefCell<Scratch> = RefCell::default();
 }
 

@@ -1342,7 +1342,7 @@ impl Game<'_> {
         f: impl FnOnce(&World, bool) -> R,
     ) -> Result<R, mod_api::LevelReadError> {
         use std::cell::Cell;
-        thread_local! {
+        horizon_core::horizon_tls! {
             static IN_BLOCK_QUERY: Cell<bool> = const { Cell::new(false) };
         }
         struct Reset;

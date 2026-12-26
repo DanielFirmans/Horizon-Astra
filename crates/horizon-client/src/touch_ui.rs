@@ -2069,21 +2069,34 @@ impl TouchUi {
             }
         }
 
-        // Only start drags on floating K/M/... when no modal/hub is blocking them
-        if phase == TouchPhase::Started
-            && !self.expanded
-            && !self.floating_menu
-            && self.custom_input_picker == crate::android_touch::PickerStep::None
-        {
-            if inside(k_rect) {
+        // Allow K/M buttons to start drag/tap both when closed and when their own direct modal is open
+        // (enabling second-tap toggle-close); allow ... when no modal/hub is open.
+        let k_modal_open = self.direct_input_modal
+            && matches!(
+                self.custom_input_picker,
+                crate::android_touch::PickerStep::Keyboard { .. }
+            );
+        let m_modal_open = self.direct_input_modal
+            && matches!(
+                self.custom_input_picker,
+                crate::android_touch::PickerStep::MouseAndActions { .. }
+            );
+        if phase == TouchPhase::Started && !self.expanded && !self.floating_menu {
+            if (self.custom_input_picker == crate::android_touch::PickerStep::None || k_modal_open)
+                && inside(k_rect)
+            {
                 self.floating_k_drag = Some((id, [p[0] - k_x, p[1] - k_y], false));
                 return Some(InGameMenuAction::Close);
             }
-            if inside(m_rect) {
+            if (self.custom_input_picker == crate::android_touch::PickerStep::None || m_modal_open)
+                && inside(m_rect)
+            {
                 self.floating_m_drag = Some((id, [p[0] - m_x, p[1] - m_y], false));
                 return Some(InGameMenuAction::Close);
             }
-            if inside(btn_rect) {
+            if self.custom_input_picker == crate::android_touch::PickerStep::None
+                && inside(btn_rect)
+            {
                 self.floating_drag = Some((id, [p[0] - btn_x, p[1] - btn_y], false));
                 return Some(InGameMenuAction::Close);
             }

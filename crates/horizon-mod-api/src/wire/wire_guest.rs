@@ -226,14 +226,14 @@ impl Runtime {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static RUNTIME: RefCell<Runtime> = RefCell::new(Runtime::default());
 }
 
 type Handlers = RefCell<Slots<Vec<Box<dyn Any>>>>;
 
 #[cfg(not(target_arch = "wasm32"))]
-thread_local! {
+horizon_core::horizon_tls! {
     static HANDLERS: Handlers = RefCell::new(Slots::default());
 }
 
@@ -725,7 +725,7 @@ pub fn input(len: usize) -> *mut u8 {
 // no wire: borrowed extension call context.
 pub type Extension = fn(u32, &mut Reader<'_>, &mut Writer) -> Result<(), WireError>;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static EXTENSIONS: RefCell<Vec<(u32, u32, Extension)>> = const { RefCell::new(Vec::new()) };
 }
 

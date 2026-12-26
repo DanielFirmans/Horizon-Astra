@@ -345,12 +345,18 @@ impl Launcher {
         horizon_client::android_runtime::clear_gamepads();
         self.controller_edges = Default::default();
         self.controller_repeat = None;
-        self.catalog.config.input_host = horizon_client::android_runtime::input_mode();
+        let input_mode = horizon_client::android_runtime::input_mode();
+        if self.catalog.config.input_host != input_mode {
+            self.catalog.config.input_host = input_mode;
+            let _ = self.catalog.config.save(&self.home);
+        }
         self.catalog.page = Page::Play;
         self.rehydrate_launcher_memory();
         crate::diagnostics::heartbeat("returned_to_launcher", || serde_json::json!({}));
-        if let Ok(message) = std::fs::read_to_string(self.home.join("android-error.txt")) {
+        let error_path = self.home.join("android-error.txt");
+        if let Ok(message) = std::fs::read_to_string(&error_path) {
             self.error = Some(message);
+            let _ = std::fs::remove_file(&error_path);
         }
         if let Err(error) = self.open(events) {
             self.fail(error);
@@ -808,6 +814,11 @@ impl ApplicationHandler for Launcher {
         }
         if let Some(game) = &mut self.game {
             game.window_event(events, id, event);
+            if horizon_client::android_runtime::take_game_first_frame()
+                && let Some(startup) = self.graphics_startup.take()
+            {
+                startup.complete();
+            }
             self.restore_launcher(events);
             return;
         }

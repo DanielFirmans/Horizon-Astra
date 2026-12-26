@@ -54,7 +54,7 @@ pub fn set_scale(scale: RenderScale) {
 }
 
 #[cfg(target_os = "android")]
-thread_local! {
+horizon_core::horizon_tls! {
     static LAST_BOUNDS_GEOMETRY: std::cell::Cell<(u32, u32, i32)> =
         const { std::cell::Cell::new((0, 0, -1)) };
 }

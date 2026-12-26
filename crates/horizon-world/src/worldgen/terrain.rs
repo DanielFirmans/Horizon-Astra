@@ -30,7 +30,7 @@ struct DensityScratch {
     le_bits: Vec<u64>,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static SCRATCH_DENSITY: RefCell<DensityScratch> = const {
         RefCell::new(DensityScratch {
             density: Vec::new(),

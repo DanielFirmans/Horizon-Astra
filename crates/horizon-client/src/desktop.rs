@@ -67,9 +67,19 @@ pub fn open_uri(uri: &str) -> io::Result<()> {
             "only http and https URIs can be opened",
         ));
     }
+    #[cfg(target_os = "android")]
+    {
+        if horizon_client_render::android_runtime::open_url(uri) {
+            return Ok(());
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Android could not open URI",
+        ));
+    }
     #[cfg(windows)]
     return open::that_detached(uri);
-    #[cfg(not(windows))]
+    #[cfg(all(not(windows), not(target_os = "android")))]
     spawn(
         if cfg!(target_os = "macos") {
             "open"

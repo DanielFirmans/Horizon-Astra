@@ -68,7 +68,7 @@ struct EntityFrame {
     mob_states: FxHashMap<(usize, usize, u32, u32), EntityRenderState>,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The frame being drawn on this thread.
     static FRAME: RefCell<EntityFrame> = RefCell::default();
 }

@@ -6,7 +6,7 @@ use horizon_core::nbt::Compound;
 use horizon_world::level::change_cause::{self, ChangeCause};
 use horizon_world::registry::BlockStateId;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The block entity a command cleared just before its write, which `block_changed_by` hands
     /// over as the one the write took away (`place_state` clears it first, as vanilla does).
     static CLEARED: std::cell::RefCell<Option<((i32, i32, i32), Compound)>> =

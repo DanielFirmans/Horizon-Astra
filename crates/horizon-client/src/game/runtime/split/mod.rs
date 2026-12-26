@@ -64,7 +64,7 @@ pub(super) use hud::Hud;
 use hud::*;
 use windows::*;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The options file of the player whose turn it is (none for P1, whose is the game's own):
     /// every player runs on this thread, one after another.
     static OPTIONS: RefCell<Option<PathBuf>> = const { RefCell::new(None) };

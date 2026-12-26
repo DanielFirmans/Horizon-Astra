@@ -624,7 +624,7 @@ fn record_event(histories: &mut HashMap<JoystickId, History>, event: Event) {
 }
 
 #[cfg(not(target_os = "macos"))]
-thread_local! {
+horizon_core::horizon_tls! {
     static READER: RefCell<(Option<SteamSdl>, Option<Instant>)> =
         const { RefCell::new((None, None)) };
 }

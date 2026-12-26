@@ -285,7 +285,7 @@ struct PhaseRefusalState {
 /// a phase-refusal unwind from an unrelated mod panic (even if a refusal was already latched).
 struct PhaseRefusalUnwind;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static PHASE_REFUSAL: std::cell::RefCell<PhaseRefusalState> =
         const { std::cell::RefCell::new(PhaseRefusalState { depth: 0, latched: None }) };
 }

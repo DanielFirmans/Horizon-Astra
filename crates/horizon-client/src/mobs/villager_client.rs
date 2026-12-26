@@ -50,7 +50,7 @@ impl ProfessionVisuals {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static VISUALS: std::cell::RefCell<ProfessionVisuals> = std::cell::RefCell::new(ProfessionVisuals::build(&ResolvedProfessions::vanilla(), &VillagerHats::default()));
 }
 
@@ -59,7 +59,7 @@ pub fn install(table: &ResolvedProfessions, hats: &VillagerHats) {
 }
 
 type TypeVisuals = std::collections::BTreeMap<String, [Cow<'static, str>; 2]>;
-thread_local! {
+horizon_core::horizon_tls! {
     static TYPE_VISUALS: std::cell::RefCell<TypeVisuals> = Default::default();
 }
 
@@ -136,7 +136,7 @@ pub(super) fn interned(args: std::fmt::Arguments) -> Cow<'static, str> {
 
 fn interned_impl(args: std::fmt::Arguments, bounded: bool) -> Cow<'static, str> {
     use std::fmt::Write;
-    thread_local! {
+    horizon_core::horizon_tls! {
         static NAMES: std::cell::RefCell<(String, crate::fast_hash::FxHashSet<&'static str>)> =
             std::cell::RefCell::default();
     }

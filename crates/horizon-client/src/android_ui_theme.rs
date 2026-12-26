@@ -535,7 +535,7 @@ struct Cache {
     /// The atlas the entries were uploaded to (a new atlas starts over).
     atlas: usize,
 }
-thread_local! {
+horizon_core::horizon_tls! {
     static CACHE: RefCell<Option<Cache>> = const { RefCell::new(None) };
 }
 /// Reloaded atlases can occupy the same address with empty run-time slots.

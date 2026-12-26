@@ -23,7 +23,7 @@ use horizon_core::{
 };
 use std::{cell::RefCell, sync::Arc};
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Reusable per-column block cache avoiding a 1.5 KiB Vec allocation per chunk.
     static COLUMN_CACHE: RefCell<ColumnCache> = RefCell::new(ColumnCache::default());
 }
@@ -803,7 +803,7 @@ pub struct FusedTerrainInputs<'a, R: RandomSource, S: MaterialSurfaceQueries> {
 /// the column bottom reports as its ceiling index.
 const WAY_BELOW_MIN_Y: i32 = -32512;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static DENSITY_CACHE: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
 }
 

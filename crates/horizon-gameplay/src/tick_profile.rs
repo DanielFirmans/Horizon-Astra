@@ -41,7 +41,7 @@ struct Cost {
 /// Sums by level, then by the type's registry id: one entry per type, found without allocating.
 type Totals = FxHashMap<&'static str, FxHashMap<String, Cost>>;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The report and mod bits, set while each samples.
     static SAMPLING: Cell<u8> = const { Cell::new(0) };
     /// The report's sums, then the mod's.

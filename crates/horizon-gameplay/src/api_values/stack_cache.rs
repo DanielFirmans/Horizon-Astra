@@ -11,7 +11,7 @@ use super::{ApiStack, EngineStack, StackReadError};
 use horizon_client_lib::stack_memo::StackMemo;
 use std::cell::RefCell;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static KEPT: RefCell<StackMemo<ApiStack>> = const { RefCell::new(StackMemo::new()) };
 }
 

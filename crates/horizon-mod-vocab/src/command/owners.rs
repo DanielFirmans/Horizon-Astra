@@ -4,7 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The `[mod] id` of each entry of the `register_commands` output being collected, by index.
     static USAGE_OWNERS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     /// The one mod `run_mod_command` is dispatched to, while the game runs a taken root.

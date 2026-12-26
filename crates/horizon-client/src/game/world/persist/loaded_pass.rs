@@ -3,7 +3,7 @@ use super::*;
 
 // Mark the saved-entity reconstruction route. Individual NBT decoders use
 // the codec scope; mod callbacks and packet serializers run outside it.
-thread_local! {
+horizon_core::horizon_tls! {
     static DISK_ENTITY_LOAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

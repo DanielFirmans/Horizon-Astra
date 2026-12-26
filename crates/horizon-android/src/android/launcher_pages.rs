@@ -11,7 +11,7 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
 };
 
-thread_local! {
+horizon_core::horizon_tls! {
     static ACTIVE_SLIDER_DRAG: std::cell::Cell<Option<(Action, f32, f32)>> = const { std::cell::Cell::new(None) };
     static SLIDER_TRACK_TARGETS: std::cell::RefCell<Vec<([f32; 4], Action, f32, f32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -1240,9 +1240,6 @@ impl Launcher {
         };
         let result = self.draw_pages_with(&mut r, &gui);
         if result.is_ok() {
-            if let Some(startup) = self.graphics_startup.take() {
-                startup.complete();
-            }
             crate::android::first_frame_shown();
         }
         self.renderer = Some(r);

@@ -65,7 +65,7 @@ pub struct Bodies {
     before: usize,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The render thread's spare chunks: their buffers keep their size from frame to frame.
     static SPARE: RefCell<Vec<Chunk>> = const { RefCell::new(Vec::new()) };
     static ROTATIONS: RefCell<Rotations> = RefCell::new(Rotations::default());

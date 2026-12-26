@@ -51,7 +51,7 @@ struct Session {
     sums: Sums,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The running session, or the last one that ended.
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
     /// Whether a session runs: what the block entity pass reads.

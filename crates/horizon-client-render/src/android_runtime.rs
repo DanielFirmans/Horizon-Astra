@@ -248,6 +248,7 @@ pub enum ImeEvent {
     Backspace,
     Enter,
     Text(String),
+    Close,
 }
 
 /// Hooks supplied by the Android host to bridge the native soft keyboard (IME).
@@ -273,6 +274,22 @@ pub fn ime_hide() {
 }
 pub fn ime_poll() -> Vec<ImeEvent> {
     IME.get().map_or_else(Vec::new, |h| (h.poll)())
+}
+
+static OPEN_URL: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
+pub fn install_open_url(hook: fn(&str) -> bool) {
+    let _ = OPEN_URL.set(hook);
+}
+pub fn open_url(url: &str) -> bool {
+    OPEN_URL.get().is_some_and(|hook| hook(url))
+}
+
+static GAME_FIRST_FRAME_SHOWN: AtomicBool = AtomicBool::new(false);
+pub fn mark_game_first_frame() {
+    GAME_FIRST_FRAME_SHOWN.store(true, Ordering::Release);
+}
+pub fn take_game_first_frame() -> bool {
+    GAME_FIRST_FRAME_SHOWN.swap(false, Ordering::AcqRel)
 }
 
 static RETURN_TO_LAUNCHER: AtomicBool = AtomicBool::new(false);

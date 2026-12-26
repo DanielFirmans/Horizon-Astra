@@ -73,7 +73,7 @@ pub(super) struct MergedTail {
     pub(super) ran: bool,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     pub(super) static MERGED_TAIL: std::cell::RefCell<Option<MergedTail>> =
         const { std::cell::RefCell::new(None) };
 }

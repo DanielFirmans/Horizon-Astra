@@ -15,6 +15,7 @@ pub(super) struct SoundCache {
     clock: u64,
 }
 
+#[cfg(any(test, not(target_os = "android")))]
 pub(super) const CACHE_BYTES: usize = 64 << 20;
 
 impl SoundCache {
@@ -30,7 +31,11 @@ impl SoundCache {
         if let Some((old, _)) = self.entries.insert(key, (samples, self.clock)) {
             self.bytes -= Self::size(&old);
         }
-        while self.bytes > CACHE_BYTES && self.entries.len() > 1 {
+        #[cfg(target_os = "android")]
+        let budget = crate::android_runtime::sound_cache_budget();
+        #[cfg(not(target_os = "android"))]
+        let budget = CACHE_BYTES;
+        while self.bytes > budget && self.entries.len() > 1 {
             let Some(oldest) = self
                 .entries
                 .iter()

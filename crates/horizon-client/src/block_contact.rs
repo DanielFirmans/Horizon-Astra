@@ -43,7 +43,7 @@ struct SectionContacts {
     bits: u16,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The contact bits of the sections this thread asked about lately, by
     /// container uid. Uids start at 1, so an empty slot matches none.
     static SECTION_CONTACTS: RefCell<Box<[SectionContacts; 1024]>> =

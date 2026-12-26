@@ -13,7 +13,7 @@ use horizon_core::geometry::{
 };
 use std::{cell::RefCell, ops::ControlFlow};
 
-thread_local! {
+horizon_core::horizon_tls! {
     static MOVE_SHAPES: RefCell<Vec<ScanShape>> = const { RefCell::new(Vec::new()) };
 }
 

@@ -296,7 +296,7 @@ struct ProtectionMemo {
 /// The most items the memo keeps (a kit's few: past it the lookup answers).
 const PROTECTION_MEMO_ITEMS: usize = 32;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static PROTECTION_MEMO: std::cell::RefCell<ProtectionMemo> =
         const { std::cell::RefCell::new(ProtectionMemo { prototypes: None, items: Vec::new() }) };
 }

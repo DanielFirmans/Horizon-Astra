@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use super::*;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static ENCHANT_POWER_BONUS_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 

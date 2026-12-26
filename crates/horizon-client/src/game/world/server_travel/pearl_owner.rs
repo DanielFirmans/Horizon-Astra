@@ -9,7 +9,7 @@ use std::cell::Cell;
 use super::{Dim, Game, LevelTeleport};
 use horizon_core::geometry::Vec3;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The level of the guest whose pearl is landing now, when known.
     static OWNER_LEVEL: Cell<Option<Dim>> = const { Cell::new(None) };
 }

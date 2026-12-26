@@ -165,7 +165,7 @@ impl SpriteStore for HookStore<'_, '_> {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The crates' meshes as the renderer takes them, by the mesh's address (each entry holds its
     /// mesh, so the address isn't reused); render thread only.
     static MESHES: std::cell::RefCell<FxHashMap<usize, (Arc<Mesh>, Arc<Part>)>> =
@@ -201,7 +201,7 @@ fn part_of(mesh: &Arc<Mesh>) -> Arc<Part> {
 /// Full light, packed as the vertices carry it.
 const FULL: u32 = 240 | 240 << 8;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// What crates draw see-through this frame, added after every player.
     static SEE_THROUGH: std::cell::RefCell<Vec<Vertex>> = const { std::cell::RefCell::new(Vec::new()) };
 }

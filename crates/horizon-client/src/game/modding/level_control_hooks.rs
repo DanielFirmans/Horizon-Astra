@@ -16,7 +16,7 @@ pub(in crate::game) enum LevelControl {
     TickRate,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static HEARING: Cell<u8> = const { Cell::new(0) };
 }
 

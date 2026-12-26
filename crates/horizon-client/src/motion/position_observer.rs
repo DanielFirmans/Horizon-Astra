@@ -14,7 +14,7 @@ pub struct PlayerPositionWrite {
     pub velocity: Vec3,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static WRITES: std::cell::RefCell<Option<Vec<PlayerPositionWrite>>> =
         const { std::cell::RefCell::new(None) };
 }

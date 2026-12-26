@@ -35,7 +35,7 @@ pub enum ChangeCause {
     Mod(String),
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static STACK: RefCell<Vec<ChangeCause>> = const { RefCell::new(Vec::new()) };
 }

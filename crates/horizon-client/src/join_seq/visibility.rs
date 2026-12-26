@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Unsettled passes opened on this game thread outside every [`PassOwner`]'s scope, including parked levels
     /// and unbound owners. Lending and save admission both start on the owning thread; another game's render or
     /// simulation cannot block it.
@@ -44,7 +44,7 @@ impl PassOwner {
         PassScope(previous)
     }
 }
-thread_local! {
+horizon_core::horizon_tls! {
     static OWNER: std::cell::RefCell<Option<Arc<AtomicUsize>>> = const { std::cell::RefCell::new(None) };
 }
 /// [`PassOwner::scope`]: the thread's previous owner comes back when it drops.

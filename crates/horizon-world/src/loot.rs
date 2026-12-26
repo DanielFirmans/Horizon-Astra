@@ -298,7 +298,7 @@ pub struct LootLevel {
     pub int_providers: Arc<HashMap<String, Value>>,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static NATIVE_LOOT_PLACE: RefCell<Option<Arc<LootPlace>>> = const { RefCell::new(None) };
 }
 

@@ -4,7 +4,7 @@ use horizon_world::loot as engine;
 use mod_api::world::snapshots as api;
 
 #[cfg(any(test, feature = "test-support"))]
-thread_local! { pub static CONVERSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+horizon_core::horizon_tls! { pub static CONVERSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LootValueError {

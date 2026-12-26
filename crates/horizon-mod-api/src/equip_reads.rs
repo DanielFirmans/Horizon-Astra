@@ -23,7 +23,7 @@ struct Active {
     set: Rc<EquipReadSet>,
     index: usize,
 }
-thread_local! { static ACTIVE:RefCell<Option<Active>>=const { RefCell::new(None) }; }
+horizon_core::horizon_tls! { static ACTIVE:RefCell<Option<Active>>=const { RefCell::new(None) }; }
 // no wire: a call-scoped transport guard, never serialized.
 pub struct EquipReadGuard(Option<Active>);
 pub fn enter_equip_reads(set: Rc<EquipReadSet>, entity: EntityRef) -> EquipReadGuard {

@@ -305,7 +305,12 @@ pub(super) fn unguessable(prefix: &str, suffix: &str) -> PathBuf {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let mut key = std::collections::hash_map::RandomState::new().build_hasher();
     key.write_u64(n);
-    std::env::temp_dir().join(format!(
+    #[cfg(target_os = "android")]
+    let base = horizon_client_render::android_runtime::cache_dir()
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(target_os = "android"))]
+    let base = std::env::temp_dir();
+    base.join(format!(
         "{prefix}-{}-{n}-{:016x}{suffix}",
         std::process::id(),
         key.finish()

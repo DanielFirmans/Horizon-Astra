@@ -375,7 +375,7 @@ mod name_memo {
         text: Text,
     }
 
-    thread_local! {
+    horizon_core::horizon_tls! {
         static KEPT: RefCell<FxHashMap<u128, Kept>> = RefCell::new(FxHashMap::default());
     }
 

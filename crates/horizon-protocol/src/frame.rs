@@ -114,7 +114,7 @@ pub fn contents_into(body: &[u8], threshold: Option<usize>, out: &mut Vec<u8>) -
     Ok(())
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// This thread's zlib compressor, reset for each packet. A new one per
     /// packet allocated and cleared zlib's window and hash tables (some
     /// 300 KiB) every time, which cost more than compressing a small packet.
