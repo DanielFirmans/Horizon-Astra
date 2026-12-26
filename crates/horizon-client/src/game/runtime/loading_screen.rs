@@ -165,7 +165,7 @@ impl Loading {
     /// blocks the event loop, as does the one of the textures' upload. The game takes over only
     /// once both workers are done, so the title keeps answering meanwhile (#21696). A failed
     /// worker is done as well: the join reports it.
-    fn world_resources_done(&self) -> bool {
+    pub(super) fn world_resources_done(&self) -> bool {
         match &self.loaded {
             Some(Ok(loaded)) => {
                 (loaded.rest_loader.as_ref()).is_none_or(|loader| loader.handle.is_finished())

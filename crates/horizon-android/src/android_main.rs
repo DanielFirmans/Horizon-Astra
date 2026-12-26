@@ -259,6 +259,29 @@ fn android_main(app: AndroidApp) {
             set: |text| { platform::clipboard_set(text); true },
         },
     );
+    horizon_client::android_runtime::install_ime(
+        horizon_client::android_runtime::ImeHooks {
+            show: platform::show,
+            hide: platform::hide,
+            poll: || {
+                platform::poll()
+                    .into_iter()
+                    .filter_map(|op| match op {
+                        horizon_client::android_osk::Output::Backspace => {
+                            Some(horizon_client::android_runtime::ImeEvent::Backspace)
+                        }
+                        horizon_client::android_osk::Output::Enter => {
+                            Some(horizon_client::android_runtime::ImeEvent::Enter)
+                        }
+                        horizon_client::android_osk::Output::Text(t) => {
+                            Some(horizon_client::android_runtime::ImeEvent::Text(t))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            },
+        },
+    );
     if let Err(error) =
         std::fs::create_dir_all(&home).and_then(|()| std::env::set_current_dir(&home))
     {

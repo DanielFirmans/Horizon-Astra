@@ -11603,6 +11603,8 @@ impl Game<'_> {
                     horizon_client::spans::time("recover_device", || self.recover_device())?;
                     self.observe_fullscreen();
                     self.sync_ime();
+                    #[cfg(target_os = "android")]
+                    self.android_poll_ime();
                     let now = Instant::now();
                     horizon_threads::work::tick_start();
                     // The simulation delta: every pass advances `previous`, so ticking,

@@ -1519,7 +1519,12 @@ impl Loading {
                 title.focused_button = None;
             }
         }
-        if self.menu.pending.is_some() {
+        #[cfg(target_os = "android")]
+        let show_mojang_loading =
+            self.menu.pending.is_some() || self.loaded.is_none() || !self.world_resources_done();
+        #[cfg(not(target_os = "android"))]
+        let show_mojang_loading = self.menu.pending.is_some();
+        if show_mojang_loading {
             Game::draw_native_loading_overlay(
                 batch,
                 &gui.atlas,

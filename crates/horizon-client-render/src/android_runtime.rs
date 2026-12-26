@@ -242,6 +242,39 @@ pub fn clipboard_set(text: &str) -> bool {
     CLIPBOARD.get().is_some_and(|h| (h.set)(text))
 }
 
+/// Event emitted by the Android soft keyboard bridge (`platform::poll`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImeEvent {
+    Backspace,
+    Enter,
+    Text(String),
+}
+
+/// Hooks supplied by the Android host to bridge the native soft keyboard (IME).
+#[derive(Clone, Copy)]
+pub struct ImeHooks {
+    pub show: fn(&str),
+    pub hide: fn(),
+    pub poll: fn() -> Vec<ImeEvent>,
+}
+static IME: std::sync::OnceLock<ImeHooks> = std::sync::OnceLock::new();
+pub fn install_ime(hooks: ImeHooks) {
+    let _ = IME.set(hooks);
+}
+pub fn ime_show(text: &str) {
+    if let Some(h) = IME.get() {
+        (h.show)(text);
+    }
+}
+pub fn ime_hide() {
+    if let Some(h) = IME.get() {
+        (h.hide)();
+    }
+}
+pub fn ime_poll() -> Vec<ImeEvent> {
+    IME.get().map_or_else(Vec::new, |h| (h.poll)())
+}
+
 static RETURN_TO_LAUNCHER: AtomicBool = AtomicBool::new(false);
 pub fn return_to_launcher() {
     RETURN_TO_LAUNCHER.store(true, Ordering::Release);

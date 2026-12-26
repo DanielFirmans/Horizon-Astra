@@ -55,6 +55,10 @@ pub struct TouchUi {
     pub custom_kb_scroll_x: f32,
     /// Active drag state `(touch_id, last_x, moved)` for the Floating Menu custom keyboard picker.
     pub custom_kb_drag: Option<(u64, f32, bool)>,
+    /// Key/button token currently held down inside the K/M modal.
+    pub held_modal_key: Option<String>,
+    /// Last tapped key/button token inside the K/M modal and when it was pressed (flash highlight).
+    pub active_modal_key: Option<(String, Instant)>,
     pub goy_mode: bool,
     pub virtual_mouse: bool,
     /// Mirror of `!settings.virtual_mouse_enabled` for legacy callers; authoritative state lives in `touch::Settings::virtual_mouse_enabled`.
@@ -77,6 +81,21 @@ pub struct TouchUi {
     pointer_drag: Option<u64>,
     held_keys: BTreeMap<u64, KeyCode>,
     pub f3_latched: bool,
+}
+
+impl TouchUi {
+    /// Returns the currently highlighted key/button token in the K/M modals (while held or for 320ms after tap).
+    pub fn active_modal_token(&self) -> Option<&str> {
+        if let Some(tok) = self.held_modal_key.as_deref() {
+            return Some(tok);
+        }
+        if let Some((tok, at)) = &self.active_modal_key
+            && at.elapsed() < std::time::Duration::from_millis(320)
+        {
+            return Some(tok.as_str());
+        }
+        None
+    }
 }
 
 impl Default for TouchUi {
@@ -108,6 +127,8 @@ impl Default for TouchUi {
             custom_input_picker: crate::android_touch::PickerStep::None,
             custom_kb_scroll_x: 0.0,
             custom_kb_drag: None,
+            held_modal_key: None,
+            active_modal_key: None,
             goy_mode: false,
             virtual_mouse: false,
             pointer_off: false,
@@ -1187,6 +1208,7 @@ fn draw_input_picker_modal(
     for_custom_send: bool,
     mcpe_exclusive: bool,
     modal_opacity: f32,
+    active_token: Option<&str>,
 ) {
     use crate::android_touch::PickerStep;
     use crate::android_ui_theme::{Face, color};
@@ -1358,16 +1380,43 @@ fn draw_input_picker_modal(
             for (r_idx, row) in KB_ROWS.iter().enumerate() {
                 let ry = kb_top + r_idx as f32 * (row_h + 4.0);
                 let mut kx = dx + 14.0 - kb_scroll_x;
-                for (lbl, _tok, width_mult) in *row {
+                for (lbl, tok, width_mult) in *row {
                     let kw = key_unit * (*width_mult) + (*width_mult - 1.0).max(0.0) * gap;
                     if kx + kw >= dx + 8.0 && kx <= dx + dw - 8.0 {
-                        ui.rounded(kx, ry, kw, row_h, 6.0, bg_hi);
-                        ui.border(kx, ry, kw, row_h, 6.0, border_c);
+                        let is_active = active_token == Some(*tok);
+                        let fill = if is_active {
+                            color::with_alpha(theme.accent, ma)
+                        } else {
+                            bg_hi
+                        };
+                        let stroke = if is_active {
+                            color::with_alpha(rgba(255, 255, 255, 235), ma)
+                        } else {
+                            border_c
+                        };
+                        let label_c = if is_active {
+                            let r = (theme.accent & 0xff) as f32 / 255.0;
+                            let g = ((theme.accent >> 8) & 0xff) as f32 / 255.0;
+                            let b = ((theme.accent >> 16) & 0xff) as f32 / 255.0;
+                            if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.48 {
+                                rgba(10, 22, 16, 255)
+                            } else {
+                                rgba(255, 255, 255, 255)
+                            }
+                        } else {
+                            text_c
+                        };
+                        ui.rounded(kx, ry, kw, row_h, 6.0, fill);
+                        if is_active {
+                            ui.stroke_rounded(kx, ry, kw, row_h, 6.0, 2.2, stroke);
+                        } else {
+                            ui.border(kx, ry, kw, row_h, 6.0, stroke);
+                        }
                         ui.centered_fit(
                             Face::SemiBold,
                             10.0,
                             [kx + 2.0, ry, kw - 4.0, row_h],
-                            text_c,
+                            label_c,
                             lbl,
                         );
                     }
@@ -1428,28 +1477,42 @@ fn draw_input_picker_modal(
                 let cx = gx + col as f32 * (cw + 6.0);
                 let cy = gy + row as f32 * (ch + 4.0);
                 let is_mouse = tok.starts_with("key.mouse.") || tok.starts_with("mouse.");
-                ui.rounded(
-                    cx,
-                    cy,
-                    cw,
-                    ch,
-                    7.0,
-                    if is_mouse { accent_soft } else { bg_hi },
-                );
-                ui.stroke_rounded(
-                    cx,
-                    cy,
-                    cw,
-                    ch,
-                    6.0,
-                    2.0,
-                    if is_mouse { accent } else { border_c },
-                );
+                let is_active = active_token == Some(*tok);
+                let fill = if is_active {
+                    color::with_alpha(theme.accent, ma)
+                } else if is_mouse {
+                    accent_soft
+                } else {
+                    bg_hi
+                };
+                let stroke = if is_active {
+                    color::with_alpha(rgba(255, 255, 255, 235), ma)
+                } else if is_mouse {
+                    accent
+                } else {
+                    border_c
+                };
+                let label_c = if is_active {
+                    let r = (theme.accent & 0xff) as f32 / 255.0;
+                    let g = ((theme.accent >> 8) & 0xff) as f32 / 255.0;
+                    let b = ((theme.accent >> 16) & 0xff) as f32 / 255.0;
+                    if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.48 {
+                        rgba(10, 22, 16, 255)
+                    } else {
+                        rgba(255, 255, 255, 255)
+                    }
+                } else if is_mouse {
+                    accent
+                } else {
+                    text_c
+                };
+                ui.rounded(cx, cy, cw, ch, 7.0, fill);
+                ui.stroke_rounded(cx, cy, cw, ch, 6.0, if is_active { 2.2 } else { 2.0 }, stroke);
                 ui.centered_fit(
                     Face::Medium,
                     10.2,
                     [cx + 3.0, cy, cw - 6.0, ch],
-                    if is_mouse { accent } else { text_c },
+                    label_c,
                     lbl,
                 );
             }
@@ -2187,6 +2250,7 @@ impl TouchUi {
                             let dx_k = p[0] - last_x;
                             if dx_k.abs() > 3.5 {
                                 moved = true;
+                                self.held_modal_key = None;
                             }
                             let mdw = (w - 20.0).clamp(300.0, 620.0);
                             let max_kb_scroll = (880.0 - (mdw - 28.0)).max(0.0);
@@ -2197,6 +2261,7 @@ impl TouchUi {
                         }
                         TouchPhase::Ended => {
                             self.custom_kb_drag = None;
+                            self.held_modal_key = None;
                             if !moved
                                 && matches!(self.custom_input_picker, PickerStep::Keyboard { .. })
                             {
@@ -2219,6 +2284,8 @@ impl TouchUi {
                                             && p[0] >= mdx + 10.0
                                             && p[0] <= mdx + mdw - 10.0
                                         {
+                                            self.active_modal_key =
+                                                Some(((*tok).to_owned(), Instant::now()));
                                             if settings.modal_auto_close {
                                                 self.custom_input_picker = PickerStep::None;
                                                 self.direct_input_modal = false;
@@ -2236,6 +2303,7 @@ impl TouchUi {
                         }
                         TouchPhase::Cancelled => {
                             self.custom_kb_drag = None;
+                            self.held_modal_key = None;
                             return Some(InGameMenuAction::Close);
                         }
                         _ => {}
@@ -2293,6 +2361,7 @@ impl TouchUi {
                     if inside([mdx + mdw - 72.0, mdy + 8.0, 58.0, 26.0])
                         || !inside([mdx, mdy, mdw, mdh])
                     {
+                        self.held_modal_key = None;
                         if self.direct_input_modal {
                             self.custom_input_picker = PickerStep::None;
                             self.direct_input_modal = false;
@@ -2300,6 +2369,29 @@ impl TouchUi {
                             self.custom_input_picker = PickerStep::AskInputType { event_slot };
                         }
                         return Some(InGameMenuAction::Close);
+                    }
+                    // Highlight the touched key immediately while finger is down.
+                    let kb_top = mdy + 40.0;
+                    let kb_h = mdh - 56.0;
+                    let row_h = ((kb_h - 25.0) / 6.0).clamp(24.0, 38.0);
+                    let key_unit = 38.0;
+                    let gap = 4.0;
+                    self.held_modal_key = None;
+                    'find_held: for (r_idx, row) in KB_ROWS.iter().enumerate() {
+                        let ry = kb_top + r_idx as f32 * (row_h + 4.0);
+                        let mut kx = mdx + 14.0 - self.custom_kb_scroll_x;
+                        for (_lbl, tok, width_mult) in *row {
+                            let kw = key_unit * (*width_mult)
+                                + (*width_mult - 1.0).max(0.0) * gap;
+                            if inside([kx, ry, kw, row_h])
+                                && p[0] >= mdx + 10.0
+                                && p[0] <= mdx + mdw - 10.0
+                            {
+                                self.held_modal_key = Some((*tok).to_owned());
+                                break 'find_held;
+                            }
+                            kx += kw + gap;
+                        }
                     }
                     self.custom_kb_drag = Some((id, p[0], false));
                     return Some(InGameMenuAction::Close);
@@ -2312,6 +2404,7 @@ impl TouchUi {
                     if inside([mdx + mdw - 72.0, mdy + 8.0, 58.0, 26.0])
                         || !inside([mdx, mdy, mdw, mdh])
                     {
+                        self.held_modal_key = None;
                         if self.direct_input_modal {
                             self.custom_input_picker = PickerStep::None;
                             self.direct_input_modal = false;
@@ -2334,6 +2427,8 @@ impl TouchUi {
                         let icx = gx + col as f32 * (mcw + 6.0);
                         let icy = gy + row as f32 * (mch + 4.0);
                         if inside([icx, icy, mcw, mch]) {
+                            self.active_modal_key =
+                                Some(((*tok).to_owned(), Instant::now()));
                             if settings.modal_auto_close {
                                 self.custom_input_picker = PickerStep::None;
                                 self.direct_input_modal = false;
@@ -3052,6 +3147,7 @@ impl TouchUi {
                     true,
                     false,
                     settings.modal_opacity,
+                    self.active_modal_token(),
                 );
             }
             ui.finish();
@@ -4446,6 +4542,7 @@ impl TouchUi {
                 true,
                 false,
                 settings.modal_opacity,
+                self.active_modal_token(),
             );
         }
 
@@ -5446,6 +5543,7 @@ pub fn draw_hud_editor(
             false,
             mcpe_excl,
             1.0,
+            None,
         );
         ui.finish();
         return;

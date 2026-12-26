@@ -48,16 +48,28 @@ impl Game<'_> {
     /// Allow the input method only while a text box has focus.
     pub(super) fn sync_ime(&mut self) {
         let want = self.text_field_focused();
-        if want != self.ime_allowed
-            && let Some(window) = &self.window
-        {
-            window.set_ime_allowed(want);
+        if want != self.ime_allowed {
+            if let Some(window) = &self.window {
+                window.set_ime_allowed(want);
+            }
             self.ime_allowed = want;
             // The field lost the focus (or a new one took it): the composition
             // and the candidate window's place belong to the old one.
             self.ime_area = None;
             if !want {
                 preedit::reset();
+            }
+            #[cfg(target_os = "android")]
+            {
+                if want {
+                    let initial = self
+                        .focused_text_edit(None)
+                        .map(|e| e.value)
+                        .unwrap_or_default();
+                    horizon_client_render::android_runtime::ime_show(&initial);
+                } else {
+                    horizon_client_render::android_runtime::ime_hide();
+                }
             }
         }
     }

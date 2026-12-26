@@ -29,8 +29,44 @@ pub fn loading_renderer(
     )
 }
 
+/// Installs the bounded static-string interner required by `mod_api::wire::intern`
+/// (used by `sulfur_cube_archetype` and other 26.4.1 registries).
+fn ensure_android_resource_access() {
+    use mod_api::wire::{MAX_STATIC_STRING_BYTES, MAX_STATIC_STRINGS, ResourceAccess, WireError};
+    fn intern(value: &str) -> std::result::Result<&'static str, WireError> {
+        use std::{
+            collections::HashSet,
+            sync::{Mutex, OnceLock},
+        };
+        static STRINGS: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+        if value.len() > MAX_STATIC_STRING_BYTES {
+            return Err(WireError::Invalid("static string too long"));
+        }
+        let mut strings = STRINGS
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(&existing) = strings.get(value) {
+            return Ok(existing);
+        }
+        if strings.len() >= MAX_STATIC_STRINGS {
+            return Err(WireError::Invalid("too many static strings"));
+        }
+        let leaked = Box::leak(value.to_owned().into_boxed_str());
+        strings.insert(leaked);
+        Ok(leaked)
+    }
+    let _ = mod_api::wire::install_resource_access(ResourceAccess {
+        intern,
+        store: |_| Err(WireError::Invalid("no resource context")),
+        load: |_, _| Err(WireError::Invalid("no resource context")),
+        refused: |_| {},
+    });
+}
+
 /// Builds a `horizon` 26.4.1 `ApplicationHandler` (`App::Loading`) for Android `Launcher`.
 pub fn android_game(arguments: Vec<String>) -> Result<Box<dyn ApplicationHandler>> {
+    ensure_android_resource_access();
     let cwd = std::env::current_dir()?;
     let launch = LaunchArguments::parse(arguments.into_iter(), &cwd, &cwd, None)?;
     let mut options = Options::validate(launch)?.ok_or("missing Android launch options")?;
@@ -91,6 +127,27 @@ impl Game<'_> {
             || self.android_touch_ui.floating_k_drag.is_some()
             || self.android_touch_ui.floating_m_drag.is_some()
             || self.android_touch_ui.custom_kb_drag.is_some()
+            || self.android_touch_ui.active_modal_token().is_some()
+    }
+
+    /// Pumps edits from Android's soft keyboard (IME) into the focused Minecraft text field.
+    #[cfg(target_os = "android")]
+    pub(super) fn android_poll_ime(&mut self) {
+        for event in horizon_client_render::android_runtime::ime_poll() {
+            match event {
+                horizon_client_render::android_runtime::ImeEvent::Backspace => {
+                    self.android_tap_key(KeyCode::Backspace);
+                }
+                horizon_client_render::android_runtime::ImeEvent::Enter => {
+                    self.android_tap_key(KeyCode::Enter);
+                }
+                horizon_client_render::android_runtime::ImeEvent::Text(text) => {
+                    if self.text_field_focused() {
+                        self.ime_commit(&text);
+                    }
+                }
+            }
+        }
     }
 
     /// Draws the floating K, M, ... buttons, Horizon Control Hub, Keyboard/Mouse modals,
@@ -221,6 +278,21 @@ impl Game<'_> {
                             button: MouseButton::Left,
                         },
                     );
+                    // Sync Android soft keyboard right after tapping a Minecraft text box
+                    // (also re-opens it if the user had manually dismissed it).
+                    if touch.phase == TouchPhase::Ended {
+                        let focused = self.text_field_focused();
+                        if focused {
+                            let initial = self
+                                .focused_text_edit(None)
+                                .map(|e| e.value)
+                                .unwrap_or_default();
+                            horizon_client_render::android_runtime::ime_show(&initial);
+                            self.ime_allowed = true;
+                        } else if self.ime_allowed {
+                            self.sync_ime();
+                        }
+                    }
                 }
                 true
             }
@@ -340,6 +412,13 @@ impl Game<'_> {
             InGameMenuAction::SetResolutionScale(pct) => {
                 s.resolution_scale_percent = pct.clamp(25, 100);
                 save = true;
+            }
+            InGameMenuAction::OpenKeyboard => {
+                let initial = self
+                    .focused_text_edit(None)
+                    .map(|e| e.value)
+                    .unwrap_or_default();
+                horizon_client_render::android_runtime::ime_show(&initial);
             }
             InGameMenuAction::TriggerKey(key) => {
                 self.android_tap_key(key);
