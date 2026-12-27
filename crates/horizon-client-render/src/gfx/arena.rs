@@ -298,6 +298,10 @@ impl Arena {
             bytes = bytes.min(limits.max_storage_buffer_binding_size);
         }
         let page_limit = (bytes / stride) / GRAIN * GRAIN;
+        #[cfg(all(target_os = "android", target_pointer_width = "64"))]
+        let page_limit = ((32 * 1024 * 1024 / stride) / GRAIN * GRAIN)
+            .max(GRAIN)
+            .min(page_limit);
         let capacity = capacity.next_multiple_of(GRAIN).min(page_limit);
         Self {
             pages: Vec::new(),

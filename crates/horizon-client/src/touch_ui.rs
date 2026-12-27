@@ -2281,7 +2281,7 @@ impl TouchUi {
                     let sl_x = cx + 10.0;
                     let sl_w = (cw - 20.0).max(40.0);
                     let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
-                    let sens = (0.10 + t * 2.90).clamp(0.10, 3.00);
+                    let sens = (0.10 + t * 3.90).clamp(0.10, 4.00);
                     return Some(InGameMenuAction::SetTouchSensitivity(sens));
                 }
                 TouchPhase::Ended | TouchPhase::Cancelled => {
@@ -2943,7 +2943,7 @@ impl TouchUi {
                     let sl_x = cx + 10.0;
                     let sl_w = (cw - 20.0).max(40.0);
                     let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
-                    let sens = (0.10 + t * 2.90).clamp(0.10, 3.00);
+                    let sens = (0.10 + t * 3.90).clamp(0.10, 4.00);
                     return Some(InGameMenuAction::SetTouchSensitivity(sens));
                 }
                 let spd_card_y = body_y + 230.0;
@@ -2966,7 +2966,7 @@ impl TouchUi {
                     let sl_x = cx + 10.0;
                     let sl_w = (cw - 20.0).max(40.0);
                     let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
-                    let sens = (0.10 + t * 2.90).clamp(0.10, 3.00);
+                    let sens = (0.10 + t * 3.90).clamp(0.10, 4.00);
                     return Some(InGameMenuAction::SetTouchSensitivity(sens));
                 }
             }
@@ -3083,7 +3083,7 @@ impl TouchUi {
                     let sl_x = cx + 10.0;
                     let sl_w = (cw - 20.0).max(40.0);
                     let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
-                    let sens = (0.10 + t * 2.90).clamp(0.10, 3.00);
+                    let sens = (0.10 + t * 3.90).clamp(0.10, 4.00);
                     return Some(InGameMenuAction::SetTouchSensitivity(sens));
                 }
                 let vmouse_y = body_y + 176.0;
@@ -3171,7 +3171,7 @@ impl TouchUi {
                     let sl_x = cx + 10.0;
                     let sl_w = (cw - 20.0).max(40.0);
                     let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
-                    let sens = (0.10 + t * 2.90).clamp(0.10, 3.00);
+                    let sens = (0.10 + t * 3.90).clamp(0.10, 4.00);
                     return Some(InGameMenuAction::SetTouchSensitivity(sens));
                 }
 
@@ -3742,7 +3742,7 @@ impl TouchUi {
                 let sl_x = cx + 14.0;
                 let sl_w = (cw - 28.0).max(40.0);
                 let sl_y = sens_y + 33.0;
-                let frac = ((settings.sensitivity - 0.10) / 2.90).clamp(0.0, 1.0);
+                let frac = ((settings.sensitivity - 0.10) / 3.90).clamp(0.0, 1.0);
                 ui.rounded(sl_x, sl_y, sl_w, 6.0, 3.0, sidebar_bg);
                 ui.rounded(sl_x, sl_y, (sl_w * frac).max(6.0), 6.0, 3.0, accent);
                 let thumb_x = sl_x + sl_w * frac;
@@ -4096,7 +4096,7 @@ impl TouchUi {
                 let sl_x = cx + 14.0;
                 let sl_w = (cw - 28.0).max(40.0);
                 let sl_y = sens_y + 33.0;
-                let frac = ((settings.sensitivity - 0.10) / 2.90).clamp(0.0, 1.0);
+                let frac = ((settings.sensitivity - 0.10) / 3.90).clamp(0.0, 1.0);
                 ui.rounded(sl_x, sl_y, sl_w, 6.0, 3.0, sidebar_bg);
                 ui.rounded(sl_x, sl_y, (sl_w * frac).max(6.0), 6.0, 3.0, accent);
                 let thumb_x = sl_x + sl_w * frac;

@@ -130,7 +130,9 @@ impl Game<'_> {
             return Some(m);
         }
         #[cfg(target_os = "android")]
-        if self.android_touch_controls.settings.mod_minimap_enabled {
+        if self.android_touch_controls.settings.mods_master_enabled
+            && self.android_touch_controls.settings.mod_minimap_enabled
+        {
             let s = &self.android_touch_controls.settings;
             let corner = match s.mod_minimap_corner {
                 1 => mod_api::Corner::TopLeft,

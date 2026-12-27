@@ -269,10 +269,22 @@ fn android_main(app: AndroidApp) {
             },
         },
     );
+    horizon_protocol::install_system_srv_lookup(android_dns::query_srv);
+    horizon_client_input::clipboard::install_platform_clipboard(
+        platform::clipboard_get,
+        platform::clipboard_set,
+    );
     horizon_client::android_runtime::install_clipboard(
         horizon_client::android_runtime::ClipboardHooks {
             get: platform::clipboard_get,
             set: |text| { platform::clipboard_set(text); true },
+        },
+    );
+    horizon_client::android_runtime::install_gallery_save(gallery::save);
+    horizon_client::android_runtime::install_vibrate(
+        horizon_client::android_runtime::VibrateHooks {
+            vibrate: platform::vibrate,
+            cancel: platform::cancel_vibration,
         },
     );
     horizon_client::android_runtime::install_ime(

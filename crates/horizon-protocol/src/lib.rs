@@ -38,6 +38,7 @@ pub mod player_displacement;
 pub mod quiet;
 pub mod registry;
 mod resolver;
+pub use resolver::dns::install_system_srv_lookup;
 pub use resolver::server_redirect;
 
 /// Resolves a Minecraft server host to socket addresses, including named or numeric IPv6 scopes.

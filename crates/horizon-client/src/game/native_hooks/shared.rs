@@ -4439,7 +4439,13 @@ impl Game<'_> {
     }
     #[cfg(target_os = "android")]
     pub(super) fn list_android_builtin_mods(&mut self) {
-        let builtins: [(&str, &str, &str, bool); 5] = [
+        let builtins: [(&str, &str, &str, bool); 6] = [
+            (
+                "horizon_android_master_switch",
+                "Mods Master Switch",
+                "ON = Built-in mods active. OFF = 100% vanilla mode (keeps per-mod choices saved).",
+                self.android_touch_controls.settings.mods_master_enabled,
+            ),
             (
                 "horizon_android_zoom",
                 "Zoom Utility",
@@ -4521,6 +4527,14 @@ impl Game<'_> {
         let disabled = &self.settings.mods.disabled;
         let s = &mut self.android_touch_controls.settings;
         let mut changed = false;
+        let master_on = !disabled.contains("horizon_android_master_switch");
+        if s.mods_master_enabled != master_on {
+            s.mods_master_enabled = master_on;
+            if !master_on {
+                self.android_touch_ui.zoom_active = false;
+            }
+            changed = true;
+        }
         let zoom_on = !disabled.contains("horizon_android_zoom");
         if s.mod_zoom_enabled != zoom_on {
             s.mod_zoom_enabled = zoom_on;
@@ -4560,6 +4574,14 @@ impl Game<'_> {
     fn android_builtin_settings(&self, mod_id: &str) -> Vec<NativeSetting> {
         let s = &self.android_touch_controls.settings;
         match mod_id {
+            "horizon_android_master_switch" => vec![NativeSetting {
+                key: "enabled".into(),
+                label: "Mods Enabled".into(),
+                tooltip: Some("OFF = 100% vanilla mode (safe for servers, zero mod overhead).".into()),
+                value: NativeSettingValue::Toggle(s.mods_master_enabled),
+                category: None,
+                show_when: None,
+            }],
             "horizon_android_zoom" => {
                 let fov_idx = match s.mod_zoom_fov.round() as i32 {
                     0..=18 => 0,
@@ -4791,6 +4813,12 @@ impl Game<'_> {
             let value = setting.value.clone();
             let s = &mut self.android_touch_controls.settings;
             match (id.as_str(), key.as_str(), value) {
+                ("horizon_android_master_switch", "enabled", NativeSettingValue::Toggle(on)) => {
+                    s.mods_master_enabled = on;
+                    if !on {
+                        self.android_touch_ui.zoom_active = false;
+                    }
+                }
                 ("horizon_android_zoom", "enabled", NativeSettingValue::Toggle(on)) => {
                     s.mod_zoom_enabled = on;
                     if !on {

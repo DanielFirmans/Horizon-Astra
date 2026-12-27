@@ -1023,12 +1023,12 @@ impl TouchControls {
                     Role::Ignore
                 }
                 Some(Control::Sneak)
-                    if self.settings.mode == Mode::Dpad
-                        && !self.vertical_movement
+                    if !self.vertical_movement
                         && !self.swimming
                         && !self.mounted =>
                 {
-                    // Single tap toggles crouching on the classic D-pad (hold remains for flying/swimming/mounted).
+                    // Single tap toggles crouching on ground in both D-pad and Joystick/Tap modes.
+                    // Flying/swimming/mounted fall through to Hold mode (ORI PR #75).
                     self.last_sneak_tap = None;
                     self.latched_controls ^= 1 << (Control::Sneak as u16);
                     Role::Ignore
@@ -1230,6 +1230,11 @@ impl TouchControls {
         self.settings_requested = false;
         self.debug_requested = false;
         self.perspective_requested = false;
+    }
+    /// Cancel any active ground crouch toggle when entering flight, water, or a mount (ORI PR #75).
+    pub fn clear_sneak_toggle(&mut self) {
+        self.latched_controls &= !(1 << (Control::Sneak as u16));
+        self.last_sneak_tap = None;
     }
     pub fn take_custom_events(&mut self) -> Vec<(String, bool)> {
         std::mem::take(&mut self.custom_events)

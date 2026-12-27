@@ -640,6 +640,7 @@ impl ApplicationHandler for Game<'_> {
                     self.window = Some(window);
                     self.reset_android_frame_timing();
                     self.notify_window_resize();
+                    self.audio.resume();
                 }
                 Err(error) => {
                     self.error = Some(error.into());

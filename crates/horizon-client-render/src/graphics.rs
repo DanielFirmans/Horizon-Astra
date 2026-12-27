@@ -1184,7 +1184,11 @@ impl Default for Graphics {
             lod_disk_cache_mib: LOD_DISK_CACHE_DEFAULT_MIB,
             cave_culling: true,
             gpu_culling: GpuCullingMode::Off,
-            entity_culling: EntityCullingMode::Off,
+            entity_culling: if cfg!(target_os = "android") {
+                EntityCullingMode::Synchronous
+            } else {
+                EntityCullingMode::Off
+            },
             entity_culling_precheck: 64,
             particle_culling: ParticleCullingMode::Off,
             leaf_culling: LeafCullingMode::Off,

@@ -554,6 +554,9 @@ pub struct Settings {
     /// Built-in Android compact SmartF3 HUD readout toggle.
     #[serde(default)]
     pub mod_smart_f3_enabled: bool,
+    /// Master switch for built-in and loaded mods on Android (OFF = 100% vanilla mode).
+    #[serde(default = "default_true")]
+    pub mods_master_enabled: bool,
     /// Built-in FPS Counter HUD overlay fallback toggle.
     #[serde(default)]
     pub mod_fps_overlay_enabled: bool,
@@ -676,7 +679,7 @@ impl Default for Settings {
             custom_buttons: Vec::new(),
             analog_movement: false,
             sprint_button: true,
-            sprint_toggle: false,
+            sprint_toggle: true,
             toggle_sprint: false,
             inventory_controls: false,
             virtual_mouse_enabled: false,
@@ -725,6 +728,7 @@ impl Default for Settings {
             mod_minimap_zoom: default_minimap_zoom(),
             mod_minimap_rotate: false,
             mod_smart_f3_enabled: false,
+            mods_master_enabled: true,
             mod_fps_overlay_enabled: false,
             creative_one_tap_stack: true,
             creative_split_inventory: true,
@@ -913,7 +917,7 @@ impl Settings {
         if !self.sensitivity.is_finite() {
             self.sensitivity = 1.0;
         }
-        self.sensitivity = self.sensitivity.clamp(0.1, 3.0);
+        self.sensitivity = self.sensitivity.clamp(0.1, 4.0);
         for value in [
             &mut self.sensitivity_horizontal,
             &mut self.sensitivity_vertical,

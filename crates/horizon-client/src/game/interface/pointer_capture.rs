@@ -156,6 +156,7 @@ impl Game<'_> {
         if let Some(server) = &self.integrated {
             server.set_paused(self.pause);
         }
+        self.audio.pause();
     }
 
     /// `KeyMapping.setAll`: every key physically held is held again, as the

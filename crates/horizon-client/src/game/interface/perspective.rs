@@ -587,7 +587,11 @@ impl Game<'_> {
             .and_then(|r| r.own_pose)
             .filter(|&(_, local)| local == pose)
             .map(|(shown, _)| shown);
-        let crouching = pose == Pose::Crouching;
+        let crouching = pose == Pose::Crouching
+            || ((p.local_crouching || p.shift_key_down)
+                && !p.flying
+                && !p.swimming
+                && self.riding.is_none());
         let position = p.position;
         let (fall_flying, fly_ticks, velocity) = (p.fall_flying, p.fall_fly_ticks, p.velocity);
         let spinning = p.auto_spin_attack_ticks > 0;
@@ -1128,6 +1132,35 @@ impl Game<'_> {
         size: f32,
         offset_y: f32,
     ) {
+        self.draw_player_preview_inner(batch, x0, y0, x1, y1, size, offset_y, None);
+    }
+    /// Upright 3D player preview rotated to `yaw_deg` (0 = front-facing), ignoring cursor tilt
+    /// so Title Screen and Skin Customization support smooth 360° drag and Auto-rotate.
+    #[cfg(target_os = "android")]
+    pub(super) fn draw_player_preview_yaw(
+        &self,
+        batch: &mut HudBatch,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        size: f32,
+        offset_y: f32,
+        yaw_deg: f32,
+    ) {
+        self.draw_player_preview_inner(batch, x0, y0, x1, y1, size, offset_y, Some(yaw_deg));
+    }
+    fn draw_player_preview_inner(
+        &self,
+        batch: &mut HudBatch,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        size: f32,
+        offset_y: f32,
+        yaw_override: Option<f32>,
+    ) {
         let cursor = self.cursor.pixel();
         let Some(m) = self.player_model.as_ref() else {
             return;
@@ -1139,25 +1172,40 @@ impl Game<'_> {
         {
             return;
         }
-        let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-        let x_angle = ((cx - cursor.0) / 40.0).atan();
-        let y_angle = ((cy - cursor.1) / 40.0).atan();
         let mut m = m.clone();
         // `extractEntityInInventory` divides the size by the entity's scale: the
         // preview is the same size whatever the player's scale.
         m.extra.model_scale = 0.0;
         m.extra.mount = None;
         m.extra.vehicle_body = None;
-        // The render state: still, facing out, the head toward the cursor.
-        m.previous = m.position;
-        m.body_yaw = 180.0 + x_angle * 20.0;
-        m.previous_body_yaw = m.body_yaw;
-        m.head_yaw = m.body_yaw + x_angle * 20.0;
-        m.previous_head_yaw = m.head_yaw;
-        m.head_pitch = -y_angle * 20.0;
-        m.previous_head_pitch = m.head_pitch;
-        m.position.y += 0.125 * f64::from(u8::from(m.extra.crouching));
-        m.previous = m.position;
+        let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let y_angle = if let Some(yaw_deg) = yaw_override {
+            m.extra.crouching = false;
+            m.previous = m.position;
+            m.body_yaw = 180.0 + yaw_deg;
+            m.previous_body_yaw = m.body_yaw;
+            m.head_yaw = m.body_yaw;
+            m.previous_head_yaw = m.head_yaw;
+            m.head_pitch = 0.0;
+            m.previous_head_pitch = 0.0;
+            m.limb_speed = 0.0;
+            m.previous_limb_speed = 0.0;
+            0.0
+        } else {
+            let x_angle = ((cx - cursor.0) / 40.0).atan();
+            let y_angle = ((cy - cursor.1) / 40.0).atan();
+            // The render state: still, facing out, the head toward the cursor.
+            m.previous = m.position;
+            m.body_yaw = 180.0 + x_angle * 20.0;
+            m.previous_body_yaw = m.body_yaw;
+            m.head_yaw = m.body_yaw + x_angle * 20.0;
+            m.previous_head_yaw = m.head_yaw;
+            m.head_pitch = -y_angle * 20.0;
+            m.previous_head_pitch = m.head_pitch;
+            m.position.y += 0.125 * f64::from(u8::from(m.extra.crouching));
+            m.previous = m.position;
+            y_angle
+        };
         let camera = glam::DVec3::new(m.position.x, m.position.y, m.position.z);
         let atlas = &self.gui.atlas;
         let lookup = |name: &str| atlas.sprites.get(name).map(|r| [r.u0, r.v0, r.u1, r.v1]);

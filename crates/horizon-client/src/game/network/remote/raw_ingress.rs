@@ -144,9 +144,15 @@ impl Game<'_> {
         log::error!("Failed to handle packet, disconnecting: {error}");
         self.store_disconnection_report(error);
         self.reset_book_view();
-        const KEY: &str = "disconnect.packetError";
-        let reason = Text::translate(KEY, &[]);
-        let plan = self.last_server.ended(&reason.plain(), Some(KEY), false);
+        let key = "disconnect.packetError";
+        #[cfg(target_os = "android")]
+        let reason = {
+            let short: String = error.chars().take(180).collect();
+            Text::literal(format!("Network Protocol Error\n{short}"))
+        };
+        #[cfg(not(target_os = "android"))]
+        let reason = Text::translate(key, &[]);
+        let plan = self.last_server.ended(&reason.plain(), Some(key), false);
         self.leave_server(Some(reason))?;
         horizon_client::last_server::offer(self.title.as_mut(), plan);
         Ok(())

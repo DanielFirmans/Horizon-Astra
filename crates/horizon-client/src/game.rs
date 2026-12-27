@@ -2844,7 +2844,7 @@ impl Game<'_> {
         let forward = pick_view_vector(self.yaw, self.pitch);
         let eye = self.eye_position()?;
         #[cfg(target_os = "android")]
-        let forward = {
+        let (eye, forward) = {
             if let Some(point) = self
                 .android_touch_controls
                 .aim
@@ -2853,12 +2853,32 @@ impl Game<'_> {
                 let fov = f64::from(self.fov_degrees(1.0, eye));
                 let [w, h] = self.android_surface_size();
                 let aspect = f64::from(w) / f64::from(h.max(1));
-                let up = pick_view_vector(self.yaw, self.pitch - 90.0);
-                horizon_client_render::android_touch::screen_direction(
-                    forward, up, point, aspect, fov,
-                )
+                if !self.camera_type.is_first_person() {
+                    let cam_pos = self.view.position;
+                    let cam_fwd = pick_view_vector(self.view.y_rot, self.view.x_rot);
+                    let cam_up = pick_view_vector(self.view.y_rot, self.view.x_rot - 90.0);
+                    let dir = horizon_client_render::android_touch::screen_direction(
+                        cam_fwd, cam_up, point, aspect, fov,
+                    );
+                    // Advance ray origin from 3rd-person camera to the plane through the player's eye
+                    // so interaction reach stays anchored near the player while aiming accurately under the finger.
+                    let off = [eye[0] - cam_pos[0], eye[1] - cam_pos[1], eye[2] - cam_pos[2]];
+                    let along = (off[0] * dir[0] + off[1] * dir[1] + off[2] * dir[2]).max(0.0);
+                    let origin = [
+                        cam_pos[0] + dir[0] * along,
+                        cam_pos[1] + dir[1] * along,
+                        cam_pos[2] + dir[2] * along,
+                    ];
+                    (origin, dir)
+                } else {
+                    let up = pick_view_vector(self.yaw, self.pitch - 90.0);
+                    let dir = horizon_client_render::android_touch::screen_direction(
+                        forward, up, point, aspect, fov,
+                    );
+                    (eye, dir)
+                }
             } else {
-                forward
+                (eye, forward)
             }
         };
         Some((eye, forward))

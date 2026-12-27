@@ -335,6 +335,38 @@ pub fn open_url(url: &str) -> bool {
     OPEN_URL.get().is_some_and(|hook| hook(url))
 }
 
+static GALLERY_SAVE: std::sync::OnceLock<fn(&std::path::Path) -> Result<(), String>> =
+    std::sync::OnceLock::new();
+pub fn install_gallery_save(hook: fn(&std::path::Path) -> Result<(), String>) {
+    let _ = GALLERY_SAVE.set(hook);
+}
+pub fn gallery_save(path: &std::path::Path) -> Result<(), String> {
+    GALLERY_SAVE
+        .get()
+        .ok_or_else(|| "Gallery save unavailable.".to_owned())
+        .and_then(|hook| hook(path))
+}
+
+#[derive(Clone, Copy)]
+pub struct VibrateHooks {
+    pub vibrate: fn(crate::gamepad::Pulse),
+    pub cancel: fn(),
+}
+static VIBRATE: std::sync::OnceLock<VibrateHooks> = std::sync::OnceLock::new();
+pub fn install_vibrate(hooks: VibrateHooks) {
+    let _ = VIBRATE.set(hooks);
+}
+pub fn vibrate(pulse: crate::gamepad::Pulse) {
+    if let Some(h) = VIBRATE.get() {
+        (h.vibrate)(pulse);
+    }
+}
+pub fn cancel_vibration() {
+    if let Some(h) = VIBRATE.get() {
+        (h.cancel)();
+    }
+}
+
 static GAME_FIRST_FRAME_SHOWN: AtomicBool = AtomicBool::new(false);
 pub fn mark_game_first_frame() {
     GAME_FIRST_FRAME_SHOWN.store(true, Ordering::Release);

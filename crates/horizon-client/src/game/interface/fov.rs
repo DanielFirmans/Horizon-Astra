@@ -278,7 +278,8 @@ impl Game<'_> {
         let mut degrees = vanilla;
         self.native_compute_fov(partial, camera, &mut degrees);
         #[cfg(target_os = "android")]
-        if self.android_touch_controls.settings.mod_zoom_enabled
+        if self.android_touch_controls.settings.mods_master_enabled
+            && self.android_touch_controls.settings.mod_zoom_enabled
             && (self.android_touch_ui.zoom_active
                 || (self.keys.raw(&winit::keyboard::KeyCode::KeyC) && !self.pad_in_menu()))
         {

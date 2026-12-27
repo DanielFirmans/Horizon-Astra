@@ -352,6 +352,10 @@ impl Game<'_> {
         }
     }
     pub(super) fn draw_options(&mut self, batch: &mut HudBatch) {
+        #[cfg(target_os = "android")]
+        if self.ui.options.page() == horizon_client_render::options_ui::Page::Skin {
+            return;
+        }
         let cursor = self.cursor.pixel();
         self.watch_pack_folder();
         let tuning =

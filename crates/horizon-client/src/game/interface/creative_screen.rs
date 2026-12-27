@@ -12,6 +12,12 @@ use std::{convert::Infallible, result::Result};
 #[cfg(target_os = "android")]
 horizon_core::horizon_tls! {
     static CREATIVE_SHIFT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    static CREATIVE_SELECTED_SLOT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static CREATIVE_SELECTED_NAME: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static CREATIVE_SELECTED_ITEM: std::cell::RefCell<Option<ItemStack>> = const { std::cell::RefCell::new(None) };
+    static CREATIVE_SPLIT_SLOTS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CREATIVE_SPLIT_BASE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static CREATIVE_SPLIT_ITEM: std::cell::RefCell<Option<ItemStack>> = const { std::cell::RefCell::new(None) };
 }
 
 fn api_stacks(items: &[ItemStack]) -> Vec<mod_api::ItemStack> {
@@ -281,10 +287,206 @@ impl Game<'_> {
         CREATIVE_SHIFT.with(std::cell::Cell::get)
     }
     #[cfg(target_os = "android")]
+    pub(super) fn creative_split_shift(width: f32) -> f32 {
+        let max_shift = ((width - Creative::WIDTH) * 0.5).max(0.0);
+        Self::BEDROCK_SHIFT.min(max_shift)
+    }
+    #[cfg(target_os = "android")]
     pub(super) fn creative_split_fit(&self, width: f32) -> bool {
-        self.android_touch_controls.settings.creative_split_inventory
+        self.android_touch_controls.settings.mods_master_enabled
+            && self.android_touch_controls.settings.creative_split_inventory
             && !self.creative_screen.tab().inventory
-            && width >= Creative::WIDTH * 2.0 + 10.0
+            && width >= Creative::WIDTH * 2.0 + 4.0
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_clear_selection() {
+        CREATIVE_SELECTED_SLOT.with(|c| c.set(None));
+        CREATIVE_SELECTED_NAME.with(|c| *c.borrow_mut() = None);
+        CREATIVE_SELECTED_ITEM.with(|c| *c.borrow_mut() = None);
+        CREATIVE_SPLIT_SLOTS.with(|c| c.borrow_mut().clear());
+        CREATIVE_SPLIT_BASE.with(|c| c.set(0));
+        CREATIVE_SPLIT_ITEM.with(|c| *c.borrow_mut() = None);
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_on_right_panel(&self, batch: &HudBatch, p_gui: [f32; 2]) -> bool {
+        if !self.creative_split_fit(batch.width) {
+            return false;
+        }
+        let (cx_mid, cy_mid) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
+        let rx = cx_mid + Self::creative_split_shift(batch.width);
+        let ry = cy_mid;
+        p_gui[0] >= rx
+            && p_gui[0] < rx + Creative::WIDTH
+            && p_gui[1] >= ry
+            && p_gui[1] < ry + Creative::HEIGHT
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_catalog_at(&self, batch: &HudBatch, p_gui: [f32; 2]) -> Option<(usize, ItemStack)> {
+        if !self.creative_split_fit(batch.width) {
+            return None;
+        }
+        let shift = Self::creative_split_shift(batch.width);
+        let (ox0, oy) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
+        let ox = ox0 - shift;
+        if p_gui[0] < ox + 8.0 || p_gui[0] >= ox + 8.0 + 9.0 * 18.0 || p_gui[1] < oy + 17.0 || p_gui[1] >= oy + 17.0 + 6.0 * 18.0 {
+            return None;
+        }
+        let col = ((p_gui[0] - (ox + 9.0)) / 18.0).floor().clamp(0.0, 8.0) as usize;
+        let row = ((p_gui[1] - (oy + 18.0)) / 18.0).floor().clamp(0.0, 5.0) as usize;
+        let first_row = self.creative_screen.first_row(&self.pack.names);
+        let items = self.creative_screen.items(&self.pack.names);
+        let item_idx = (first_row + row) * 9 + col;
+        items.get(item_idx).cloned().map(|st| (item_idx, st))
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_right_slot_at(&self, batch: &HudBatch, p_gui: [f32; 2]) -> Option<usize> {
+        if !self.creative_split_fit(batch.width) {
+            return None;
+        }
+        let (cx_mid, cy_mid) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
+        let rx = cx_mid + Self::creative_split_shift(batch.width);
+        let ry = cy_mid;
+        for slot in Creative::inventory_slots() {
+            let Some((dx, dy)) = Creative::inventory_slot_position(slot) else {
+                continue;
+            };
+            if p_gui[0] >= rx + dx - 1.0
+                && p_gui[0] < rx + dx + 17.0
+                && p_gui[1] >= ry + dy - 1.0
+                && p_gui[1] < ry + dy + 17.0
+            {
+                return Some(slot);
+            }
+        }
+        None
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_select_catalog(&mut self, item_idx: usize, stack: ItemStack) {
+        let name = self.stack_hover_name(&stack);
+        CREATIVE_SELECTED_SLOT.with(|c| c.set(Some(item_idx)));
+        CREATIVE_SELECTED_NAME.with(|c| *c.borrow_mut() = Some(name));
+        CREATIVE_SELECTED_ITEM.with(|c| *c.borrow_mut() = Some(stack));
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_selected_item() -> Option<ItemStack> {
+        CREATIVE_SELECTED_ITEM.with(|c| c.borrow().clone())
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_place_selected_into(&mut self, slot: usize) -> bool {
+        let Some(mut st) = Self::android_creative_selected_item() else {
+            return false;
+        };
+        st.count = horizon_client::menu::item_max_stack(
+            Some(&self.loop_context),
+            self.items(),
+            &st,
+        )
+        .clamp(1, 64);
+        let before = (slot >= 560).then(|| self.player_equipment());
+        let target = match slot {
+            560..564 => &mut self.armor[slot - 560],
+            564 => &mut self.offhand,
+            0..36 => &mut self.inventory[slot],
+            _ => return false,
+        };
+        *target = Some(st);
+        if let Some(before) = before {
+            self.player_equipment_changed(&before);
+            self.apply_equipment();
+        }
+        if self.remote.is_some() {
+            self.send_creative_slots();
+        }
+        true
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_split_begin(&mut self, slot: usize) {
+        let stack = self.carried.clone().or_else(|| match slot {
+            560..564 => self.armor[slot - 560].clone(),
+            564 => self.offhand.clone(),
+            0..36 => self.inventory[slot].clone(),
+            _ => None,
+        });
+        let Some(mut base_item) = stack else {
+            return;
+        };
+        let count = base_item.count;
+        if count <= 1 {
+            return;
+        }
+        base_item.count = count;
+        if self.carried.is_none() {
+            match slot {
+                560..564 => self.armor[slot - 560] = None,
+                564 => self.offhand = None,
+                0..36 => self.inventory[slot] = None,
+                _ => {}
+            }
+            self.carried = Some(base_item.clone());
+        }
+        CREATIVE_SPLIT_BASE.with(|c| c.set(count));
+        CREATIVE_SPLIT_ITEM.with(|c| *c.borrow_mut() = Some(base_item));
+        CREATIVE_SPLIT_SLOTS.with(|c| {
+            let mut v = c.borrow_mut();
+            v.clear();
+            v.push(slot);
+        });
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_split_add_slot(&mut self, slot: usize) {
+        if slot >= 36 {
+            return;
+        }
+        let Some(base_item) = CREATIVE_SPLIT_ITEM.with(|c| c.borrow().clone()) else {
+            return;
+        };
+        let compatible = match &self.inventory[slot] {
+            None => true,
+            Some(ex) => ex.item == base_item.item,
+        };
+        if !compatible {
+            return;
+        }
+        CREATIVE_SPLIT_SLOTS.with(|c| {
+            let mut v = c.borrow_mut();
+            if !v.contains(&slot) {
+                v.push(slot);
+            }
+        });
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_split_commit(&mut self) {
+        let slots = CREATIVE_SPLIT_SLOTS.with(|c| std::mem::take(&mut *c.borrow_mut()));
+        let base_item = CREATIVE_SPLIT_ITEM.with(|c| c.borrow_mut().take());
+        let total = CREATIVE_SPLIT_BASE.with(|c| c.replace(0));
+        let Some(template) = base_item else {
+            return;
+        };
+        if slots.is_empty() || total == 0 {
+            return;
+        }
+        let share = (total / slots.len() as u32).max(1);
+        let mut remaining = total;
+        for &slot in &slots {
+            if slot >= 36 || remaining == 0 {
+                continue;
+            }
+            let give = share.min(remaining);
+            let mut st = template.clone();
+            st.count = give;
+            self.inventory[slot] = Some(st);
+            remaining -= give;
+        }
+        if remaining > 0 {
+            let mut left = template;
+            left.count = remaining;
+            self.carried = Some(left);
+        } else {
+            self.carried = None;
+        }
+        if self.remote.is_some() {
+            self.send_creative_slots();
+        }
     }
     pub(super) fn creative_origin(batch: &HudBatch) -> (f32, f32) {
         let (x, y) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
@@ -386,7 +588,7 @@ impl Game<'_> {
         #[cfg(target_os = "android")]
         let split_on = self.creative_split_fit(batch.width);
         #[cfg(target_os = "android")]
-        CREATIVE_SHIFT.with(|c| c.set(if split_on { Self::BEDROCK_SHIFT } else { 0.0 }));
+        CREATIVE_SHIFT.with(|c| c.set(if split_on { Self::creative_split_shift(batch.width) } else { 0.0 }));
         #[cfg(not(target_os = "android"))]
         let split_on = false;
         let (ox, oy) = Self::creative_origin(batch);
@@ -669,7 +871,8 @@ impl Game<'_> {
                 let tabs = self.creative_tooltip_tabs(&stack, false);
                 self.draw_stack_tooltip_with(batch, &stack, false, cursor.0, cursor.1, tabs);
             }
-        } else if let Some((ref item, grid)) = hovered
+        } else if !split_on
+            && let Some((ref item, grid)) = hovered
             && self.tooltip_with_carried(item)
         {
             let tabs = self.creative_tooltip_tabs(item, grid);
@@ -680,7 +883,8 @@ impl Game<'_> {
             self.draw_tooltip_lines(batch, &lines, cursor.0, cursor.1);
         }
         // CreativeModeInventoryScreen.checkTabHovering: a tab says its name.
-        if let Some(i) = Creative::hovered_tab(&tabs, self.creative_screen.page, (ox, oy), cursor)
+        if !split_on
+            && let Some(i) = Creative::hovered_tab(&tabs, self.creative_screen.page, (ox, oy), cursor)
             && let Some(t) = tabs.get(i)
         {
             let title = self.creative_tab_title(t);
@@ -692,8 +896,24 @@ impl Game<'_> {
         #[cfg(target_os = "android")]
         if split_on && !tab.inventory {
             let (cx_mid, cy_mid) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
-            let rx = cx_mid + Self::BEDROCK_SHIFT;
+            let rx = cx_mid + Self::creative_split_shift(batch.width);
             let ry = cy_mid;
+
+            // Crisp white selection border on the currently selected catalog item (Starling l84687.jpg).
+            let sel_slot = CREATIVE_SELECTED_SLOT.with(std::cell::Cell::get);
+            let first_row = self.creative_screen.first_row(&self.pack.names);
+            if let Some(item_idx) = sel_slot {
+                let first_vis = first_row * 9;
+                if item_idx >= first_vis && item_idx < first_vis + 54 {
+                    let rel = item_idx - first_vis;
+                    let sx = ox + 9.0 + (rel % 9) as f32 * 18.0;
+                    let sy = oy + 18.0 + (rel / 9) as f32 * 18.0;
+                    batch.fill(&self.gui.atlas, sx - 1.0, sy - 1.0, 18.0, 1.0, rgba(255, 255, 255, 255));
+                    batch.fill(&self.gui.atlas, sx - 1.0, sy + 16.0, 18.0, 1.0, rgba(255, 255, 255, 255));
+                    batch.fill(&self.gui.atlas, sx - 1.0, sy, 1.0, 16.0, rgba(255, 255, 255, 255));
+                    batch.fill(&self.gui.atlas, sx + 16.0, sy, 1.0, 16.0, rgba(255, 255, 255, 255));
+                }
+            }
 
             // Exact vanilla `tab_inventory` window (195x136) with NO tabs and NO extra custom buttons/text.
             batch.texture_blit_baked(
@@ -804,16 +1024,42 @@ impl Game<'_> {
                 self.draw_slot_highlight(batch, true, tx, ty, None);
             }
 
-            // Keep carried stack & tooltips strictly ON TOP of both windows.
+            // Live preview of even-split drag slots (Starling ynbyq7.jpg: e.g. 32/32, 4/4/4...).
+            let split_slots = CREATIVE_SPLIT_SLOTS.with(|c| c.borrow().clone());
+            let split_base = CREATIVE_SPLIT_BASE.with(std::cell::Cell::get);
+            let split_tpl = CREATIVE_SPLIT_ITEM.with(|c| c.borrow().clone());
+            if !split_slots.is_empty() && split_base > 0 && let Some(ref tpl) = split_tpl {
+                let share = (split_base / split_slots.len() as u32).max(1);
+                let mut left = split_base;
+                for &slot in &split_slots {
+                    if left == 0 { break; }
+                    let Some((dx, dy)) = Creative::inventory_slot_position(slot) else { continue; };
+                    let mut preview = tpl.clone();
+                    let give = share.min(left);
+                    preview.count = give;
+                    left -= give;
+                    self.draw_slot_highlight(batch, false, rx + dx, ry + dy, None);
+                    self.draw_item(batch, &preview, rx + dx, ry + dy);
+                }
+            }
+
+            // Keep carried stack strictly ON TOP of both windows (Starling 1gi667.jpg).
             self.draw_carried(batch);
-            if over_trash {
-                let destroy = self.translate_with_fallback("inventory.binSlot", "Destroy Item");
-                self.tooltip(batch, &destroy, cursor.0, cursor.1);
-            } else if let Some(ref item) = right_tip
-                && self.tooltip_with_carried(item)
-            {
-                let tabs = self.creative_tooltip_tabs(item, false);
-                self.draw_stack_tooltip_with(batch, item, false, cursor.0, cursor.1, tabs);
+            // Dock item name cleanly at far RIGHT outside the right Inventory panel (Starling l84687.jpg, ynbyq7.jpg).
+            let docked_name = if over_trash {
+                Some(self.translate_with_fallback("inventory.binSlot", "Destroy Item"))
+            } else if let Some(ref item) = right_tip {
+                Some(self.stack_hover_name(item))
+            } else if let Some((ref item, _)) = hovered {
+                Some(self.stack_hover_name(item))
+            } else {
+                CREATIVE_SELECTED_NAME.with(|c| c.borrow().clone())
+            };
+            if let Some(name) = docked_name {
+                let tw = HudBatch::text_width(&self.gui.atlas, &name);
+                let tx = (rx + Creative::WIDTH + 6.0).min((batch.width - tw - 12.0).max(2.0));
+                let ty = (ry + 60.0).clamp(4.0, (batch.height - 20.0).max(4.0));
+                self.tooltip(batch, &name, tx, ty);
             }
         }
     }
@@ -902,7 +1148,7 @@ impl Game<'_> {
         #[cfg(target_os = "android")]
         let split_on = self.creative_split_fit(batch.width);
         #[cfg(target_os = "android")]
-        CREATIVE_SHIFT.with(|c| c.set(if split_on { Self::BEDROCK_SHIFT } else { 0.0 }));
+        CREATIVE_SHIFT.with(|c| c.set(if split_on { Self::creative_split_shift(batch.width) } else { 0.0 }));
         #[cfg(not(target_os = "android"))]
         let split_on = false;
         let (ox, oy) = Self::creative_origin(&batch);
@@ -910,7 +1156,7 @@ impl Game<'_> {
         #[cfg(target_os = "android")]
         if split_on && !self.creative_inventory_open() {
             let (cx_mid, cy_mid) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
-            let rx = cx_mid + Self::BEDROCK_SHIFT;
+            let rx = cx_mid + Self::creative_split_shift(batch.width);
             let ry = cy_mid;
             let in_box = |sx: f32, sy: f32, w: f32, h: f32| {
                 cx >= sx && cx < sx + w && cy >= sy && cy < sy + h
@@ -1117,6 +1363,8 @@ impl Game<'_> {
         });
         if let Some(i) = clicked {
             select_creative_tab(&mut self.creative_screen, &mut self.inv_clicks, i);
+            #[cfg(target_os = "android")]
+            Self::android_creative_clear_selection();
             self.build_screen();
             self.refresh_saved_hotbars();
             self.inv_drag = None;
