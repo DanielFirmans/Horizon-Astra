@@ -602,12 +602,12 @@ impl Game<'_> {
                 let tabs = self.creative_tooltip_tabs(&stack, false);
                 self.draw_stack_tooltip_with(batch, &stack, false, cursor.0, cursor.1, tabs);
             }
-        } else if let Some((item, grid)) = hovered
-            && self.tooltip_with_carried(&item)
+        } else if let Some((ref item, grid)) = hovered
+            && self.tooltip_with_carried(item)
         {
-            let tabs = self.creative_tooltip_tabs(&item, grid);
+            let tabs = self.creative_tooltip_tabs(item, grid);
             // A `CustomCreativeSlot`: TooltipFlag.asCreative.
-            self.draw_stack_tooltip_with(batch, &item, grid, cursor.0, cursor.1, tabs);
+            self.draw_stack_tooltip_with(batch, item, grid, cursor.0, cursor.1, tabs);
         }
         if let Some(lines) = effect_tip {
             self.draw_tooltip_lines(batch, &lines, cursor.0, cursor.1);
@@ -621,6 +621,74 @@ impl Game<'_> {
         }
         if let Some(tooltip) = browser_tip {
             self.draw_mod_browser_tooltip(batch, tooltip);
+        }
+        #[cfg(target_os = "android")]
+        {
+            let px = ox + Creative::WIDTH + 6.0;
+            let py = oy + 6.0;
+            let pw = (batch.width - px - 6.0).clamp(76.0, 126.0);
+            if batch.width - (ox + Creative::WIDTH) >= 84.0 {
+                let ph = 86.0;
+                batch.fill(&self.gui.atlas, px, py, pw, ph, 0xD8141414);
+                batch.fill(&self.gui.atlas, px, py, pw, 1.0, 0xFF8B8B8B);
+                batch.fill(&self.gui.atlas, px, py + ph - 1.0, pw, 1.0, 0xFF373737);
+                batch.fill(&self.gui.atlas, px, py, 1.0, ph, 0xFF8B8B8B);
+                batch.fill(&self.gui.atlas, px + pw - 1.0, py, 1.0, ph, 0xFF373737);
+
+                let active_stack = hovered
+                    .as_ref()
+                    .map(|(s, _)| s.clone())
+                    .or_else(|| self.carried.clone())
+                    .or_else(|| {
+                        if tab.inventory {
+                            self.slot_at(batch, cursor.0, cursor.1)
+                                .and_then(|s| self.slot_view(s))
+                        } else {
+                            None
+                        }
+                    });
+                if let Some(stack) = active_stack {
+                    let name = self.stack_hover_name(&stack);
+                    let max_chars = ((pw - 10.0) / 5.5).max(10.0) as usize;
+                    let short_name: String = name.chars().take(max_chars).collect();
+                    batch.text(&self.gui.atlas, &short_name, px + 5.0, py + 7.0, 0xFFFFFF55, true);
+                    let raw_id = stack.item.to_string();
+                    let short_id = raw_id.strip_prefix("minecraft:").unwrap_or(&raw_id);
+                    let short_id: String = short_id.chars().take(max_chars).collect();
+                    batch.text(&self.gui.atlas, &short_id, px + 5.0, py + 19.0, 0xFFAAAAAA, true);
+                    let qty = format!("x{}", stack.count);
+                    batch.text(&self.gui.atlas, &qty, px + 5.0, py + 31.0, 0xFFDDDDDD, true);
+                    self.draw_item(batch, &stack, px + pw - 22.0, py + 28.0);
+                } else {
+                    batch.text(&self.gui.atlas, "Tap an item", px + 5.0, py + 12.0, 0xFFAAAAAA, true);
+                    batch.text(&self.gui.atlas, "to inspect", px + 5.0, py + 24.0, 0xFF888888, true);
+                }
+
+                // 1-Tap Full Stack toggle button
+                let on = self.android_touch_controls.settings.creative_one_tap_stack;
+                let (bx, by, bw, bh) = (px + 5.0, py + ph - 26.0, pw - 10.0, 20.0);
+                let fill = if on { 0xFF2E6B36 } else { 0xFF454545 };
+                batch.fill(&self.gui.atlas, bx, by, bw, bh, fill);
+                batch.fill(
+                    &self.gui.atlas,
+                    bx,
+                    by,
+                    bw,
+                    1.0,
+                    if on { 0xFF69D472 } else { 0xFF7A7A7A },
+                );
+                batch.fill(&self.gui.atlas, bx, by + bh - 1.0, bw, 1.0, 0xFF1F1F1F);
+                let lbl = if on { "1-Tap: 64" } else { "1-Tap: 1" };
+                let tw = HudBatch::text_width(&self.gui.atlas, lbl);
+                batch.text(
+                    &self.gui.atlas,
+                    lbl,
+                    bx + ((bw - tw) * 0.5).max(2.0),
+                    by + 6.0,
+                    0xFFFFFFFF,
+                    true,
+                );
+            }
         }
     }
     pub(super) fn creative_trash_hovered(batch: &HudBatch, cursor: (f32, f32)) -> bool {
@@ -707,6 +775,22 @@ impl Game<'_> {
         let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
         let (ox, oy) = Self::creative_origin(&batch);
         let (cx, cy) = cursor;
+        #[cfg(target_os = "android")]
+        if !right && batch.width - (ox + Creative::WIDTH) >= 84.0 {
+            let px = ox + Creative::WIDTH + 6.0;
+            let py = oy + 6.0;
+            let pw = (batch.width - px - 6.0).clamp(76.0, 126.0);
+            let ph = 86.0;
+            let (bx, by, bw, bh) = (px + 5.0, py + ph - 26.0, pw - 10.0, 20.0);
+            if cx >= bx && cx < bx + bw && cy >= by && cy < by + bh {
+                self.inv_clicks.skip_release();
+                let s = &mut self.android_touch_controls.settings;
+                s.creative_one_tap_stack = !s.creative_one_tap_stack;
+                let _ = s.save();
+                self.audio.play_button_click();
+                return;
+            }
+        }
         // NeoForge's page buttons, when mods add tabs.
         if let Some(step) =
             Self::creative_page_button(ox, oy, (cx, cy), self.creative_screen.pages())

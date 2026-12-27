@@ -181,7 +181,12 @@ impl Game<'_> {
         if self.prompt_open() && !self.dialog_open() {
             return;
         }
-        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        let allow_newline = matches!(self.book, Some(BookScreen::Edit { .. }))
+            || self.dialog_typing_lines();
+        let text: String = text
+            .chars()
+            .filter(|c| !c.is_control() || (allow_newline && *c == '\n'))
+            .collect();
         // ScreenEvent.CharacterTyped.Pre: the input method's committed text
         // reaches a text box by characters, as a key's own text does, so the
         // open screen hears of each of them first and a cancelled one never

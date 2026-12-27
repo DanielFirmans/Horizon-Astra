@@ -407,13 +407,42 @@ pub fn open_repository() -> bool {
 }
 /// Browse our SAF directory through the system file manager, never a private path.
 pub fn open_documents(id: &str) -> bool {
+    let canonical = match id {
+        "root" | "" | "horizon" => crate::document_store::ROOT.to_owned(),
+        "reports" | "performance" => "reports".to_owned(),
+        "mods" | "horizon-mods" => {
+            let home = std::env::current_dir().unwrap_or_default();
+            crate::document_store::folder_id(crate::document_store::profile(&home), "mods")
+        }
+        "packs" | "resourcepacks" => {
+            let home = std::env::current_dir().unwrap_or_default();
+            crate::document_store::folder_id(crate::document_store::profile(&home), "packs")
+        }
+        "shaders" | "shaderpacks" => {
+            let home = std::env::current_dir().unwrap_or_default();
+            crate::document_store::folder_id(crate::document_store::profile(&home), "shaders")
+        }
+        "worlds" | "saves" => {
+            let home = std::env::current_dir().unwrap_or_default();
+            crate::document_store::folder_id(crate::document_store::profile(&home), "worlds")
+        }
+        "screenshots" => {
+            let home = std::env::current_dir().unwrap_or_default();
+            crate::document_store::folder_id(crate::document_store::profile(&home), "screenshots")
+        }
+        "configuration" | "config" => {
+            let home = std::env::current_dir().unwrap_or_default();
+            crate::document_store::folder_id(crate::document_store::profile(&home), "configuration")
+        }
+        other => other.to_owned(),
+    };
     with_context(|env, activity| {
         let package = env
             .call_method(activity, "getPackageName", "()Ljava/lang/String;", &[])?
             .l()?;
         let package: String = env.get_string((&package).into())?.into();
         let authority = JObject::from(env.new_string(format!("{package}.documents"))?);
-        let document = JObject::from(env.new_string(id)?);
+        let document = JObject::from(env.new_string(&canonical)?);
         let uri = env
             .call_static_method(
                 "android/provider/DocumentsContract",

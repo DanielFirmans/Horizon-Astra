@@ -38,6 +38,10 @@ pub struct TouchUi {
     pub modal_pin: bool,
     /// Tokens currently latched down via Hold mode in K/M modals.
     pub latched_modal_tokens: std::collections::HashSet<String>,
+    /// Set when a K/M modal closes so the bridge releases latched keys/mouse while keeping `modal_hold` ON.
+    pub pending_clear_latches: bool,
+    /// Built-in Android Zoom toggle state (active while ON or holding C).
+    pub zoom_active: bool,
     pub hub_tab: u8,
     pub hub_scroll: f32,
     pub hub_max_scroll: Cell<f32>,
@@ -122,6 +126,8 @@ impl Default for TouchUi {
             modal_hold: false,
             modal_pin: false,
             latched_modal_tokens: std::collections::HashSet::new(),
+            pending_clear_latches: false,
+            zoom_active: false,
             hub_tab: 0,
             hub_scroll: 0.0,
             hub_max_scroll: Cell::new(0.0),
@@ -232,6 +238,18 @@ pub enum InGameMenuAction {
     SetModalPin(bool),
     /// Hold or release a custom keyboard/mouse/action token (used when Hold mode is active).
     SetCustomInputHeld(String, bool),
+    /// Toggle built-in Android Zoom utility.
+    ToggleModZoom,
+    /// Cycle built-in Zoom FOV (15/25/30/45 deg).
+    CycleModZoomFov,
+    /// Toggle built-in top-right terrain Minimap.
+    ToggleModMinimap,
+    /// Cycle built-in Minimap size (56/68/84/100 px).
+    CycleModMinimapSize,
+    /// Toggle built-in compact SmartF3 HUD overlay.
+    ToggleModSmartF3,
+    /// Toggle Creative 1-Tap Full Stack (64) pickup.
+    ToggleCreativeOneTapStack,
 }
 
 fn key_code_to_char(code: KeyCode) -> Option<char> {
@@ -663,17 +681,38 @@ impl TouchUi {
         }
     }
 
+    /// Releases all latched K/M modal inputs while keeping `modal_hold` toggle and in-game effects ON.
+    pub fn clear_modal_latches(&mut self) {
+        self.held_modal_key = None;
+        self.latched_modal_tokens.clear();
+        self.pending_clear_latches = true;
+    }
+
+    /// Transitions `custom_input_picker` and clears latched modal inputs when leaving a K/M modal.
+    pub fn set_custom_input_picker(&mut self, next: crate::android_touch::PickerStep) {
+        let was_modal = matches!(
+            self.custom_input_picker,
+            crate::android_touch::PickerStep::Keyboard { .. }
+                | crate::android_touch::PickerStep::MouseAndActions { .. }
+        );
+        let changed = self.custom_input_picker != next;
+        self.custom_input_picker = next;
+        if was_modal && changed {
+            self.clear_modal_latches();
+        }
+    }
+
     /// Captures a physical or soft-keyboard `KeyCode` when the `Send Custom Input` picker modal is open.
     pub fn capture_custom_input_key(&mut self, code: KeyCode) -> Option<String> {
         if self.custom_input_picker == crate::android_touch::PickerStep::None {
             return None;
         }
         if code == KeyCode::Escape {
-            self.custom_input_picker = crate::android_touch::PickerStep::None;
+            self.set_custom_input_picker(crate::android_touch::PickerStep::None);
             return None;
         }
         let token = crate::keybinds::key_name(code)?.to_owned();
-        self.custom_input_picker = crate::android_touch::PickerStep::None;
+        self.set_custom_input_picker(crate::android_touch::PickerStep::None);
         self.floating_menu = false;
         Some(token)
     }
@@ -685,7 +724,7 @@ impl TouchUi {
         }
         let ch = text.chars().find(|c| !c.is_control())?;
         let tok = crate::android_touch::TouchControls::char_to_key_token(ch)?;
-        self.custom_input_picker = crate::android_touch::PickerStep::None;
+        self.set_custom_input_picker(crate::android_touch::PickerStep::None);
         self.floating_menu = false;
         Some(tok.to_owned())
     }
@@ -1995,15 +2034,14 @@ impl TouchUi {
                                 crate::android_touch::PickerStep::Keyboard { .. }
                             ) && self.direct_input_modal;
                             if closing {
-                                self.custom_input_picker = crate::android_touch::PickerStep::None;
+                                self.set_custom_input_picker(crate::android_touch::PickerStep::None);
                                 self.direct_input_modal = false;
                             } else {
                                 self.floating_menu = false;
                                 self.confirm_launcher_open = false;
                                 self.direct_input_modal = true;
                                 self.custom_kb_drag = None;
-                                self.custom_input_picker =
-                                    crate::android_touch::PickerStep::Keyboard { event_slot: 0 };
+                                self.set_custom_input_picker(crate::android_touch::PickerStep::Keyboard { event_slot: 0 });
                             }
                         }
                         return Some(InGameMenuAction::Close);
@@ -2042,17 +2080,16 @@ impl TouchUi {
                                 crate::android_touch::PickerStep::MouseAndActions { .. }
                             ) && self.direct_input_modal;
                             if closing {
-                                self.custom_input_picker = crate::android_touch::PickerStep::None;
+                                self.set_custom_input_picker(crate::android_touch::PickerStep::None);
                                 self.direct_input_modal = false;
                             } else {
                                 self.floating_menu = false;
                                 self.confirm_launcher_open = false;
                                 self.direct_input_modal = true;
                                 self.custom_kb_drag = None;
-                                self.custom_input_picker =
-                                    crate::android_touch::PickerStep::MouseAndActions {
+                                self.set_custom_input_picker(crate::android_touch::PickerStep::MouseAndActions {
                                         event_slot: 0,
-                                    };
+                                    });
                             }
                         }
                         return Some(InGameMenuAction::Close);
@@ -2090,7 +2127,7 @@ impl TouchUi {
                             self.confirm_launcher_open = false;
                             if self.floating_menu {
                                 self.direct_input_modal = false;
-                                self.custom_input_picker = crate::android_touch::PickerStep::None;
+                                self.set_custom_input_picker(crate::android_touch::PickerStep::None);
                                 self.open_anim.set(0.0);
                                 self.tab_anim.set(0.0);
                                 self.last_anim_tick.set(None);
@@ -2099,7 +2136,7 @@ impl TouchUi {
                             } else {
                                 self.presets_modal_open = false;
                                 self.preset_dialog = None;
-                                self.custom_input_picker = crate::android_touch::PickerStep::None;
+                                self.set_custom_input_picker(crate::android_touch::PickerStep::None);
                                 self.custom_kb_drag = None;
                                 self.sensitivity_dragging = false;
                                 self.pointer_size_dragging = false;
@@ -2383,7 +2420,7 @@ impl TouchUi {
                                                 ));
                                             }
                                             if settings.modal_auto_close && !self.modal_pin {
-                                                self.custom_input_picker = PickerStep::None;
+                                                self.set_custom_input_picker(PickerStep::None);
                                                 self.direct_input_modal = false;
                                                 self.floating_menu = false;
                                             }
@@ -2435,11 +2472,11 @@ impl TouchUi {
                     let mdy = (h - mdh) * 0.5;
                     let mcw = (mdw - 40.0) * 0.5;
                     if inside([mdx + 16.0, mdy + 56.0, mcw, 78.0]) {
-                        self.custom_input_picker = PickerStep::Keyboard { event_slot };
+                        self.set_custom_input_picker(PickerStep::Keyboard { event_slot });
                         return Some(InGameMenuAction::Close);
                     }
                     if inside([mdx + 24.0 + mcw, mdy + 56.0, mcw, 78.0]) {
-                        self.custom_input_picker = PickerStep::MouseAndActions { event_slot };
+                        self.set_custom_input_picker(PickerStep::MouseAndActions { event_slot });
                         return Some(InGameMenuAction::Close);
                     }
                     if inside([mdx + 16.0, mdy + 144.0, mdw - 32.0, 44.0]) {
@@ -2448,7 +2485,7 @@ impl TouchUi {
                     if inside([mdx + 16.0, mdy + 198.0, mdw - 32.0, 44.0])
                         || !inside([mdx, mdy, mdw, mdh])
                     {
-                        self.custom_input_picker = PickerStep::None;
+                        self.set_custom_input_picker(PickerStep::None);
                         return Some(InGameMenuAction::Close);
                     }
                     return Some(InGameMenuAction::Close);
@@ -2464,10 +2501,10 @@ impl TouchUi {
                         }
                         self.held_modal_key = None;
                         if self.direct_input_modal {
-                            self.custom_input_picker = PickerStep::None;
+                            self.set_custom_input_picker(PickerStep::None);
                             self.direct_input_modal = false;
                         } else {
-                            self.custom_input_picker = PickerStep::AskInputType { event_slot };
+                            self.set_custom_input_picker(PickerStep::AskInputType { event_slot });
                         }
                         return Some(InGameMenuAction::Close);
                     }
@@ -2499,10 +2536,10 @@ impl TouchUi {
                     if inside([mdx + mdw - 70.0, mdy + 7.0, 56.0, 24.0]) {
                         self.held_modal_key = None;
                         if self.direct_input_modal {
-                            self.custom_input_picker = PickerStep::None;
+                            self.set_custom_input_picker(PickerStep::None);
                             self.direct_input_modal = false;
                         } else {
-                            self.custom_input_picker = PickerStep::AskInputType { event_slot };
+                            self.set_custom_input_picker(PickerStep::AskInputType { event_slot });
                         }
                         return Some(InGameMenuAction::Close);
                     }
@@ -2543,10 +2580,10 @@ impl TouchUi {
                         }
                         self.held_modal_key = None;
                         if self.direct_input_modal {
-                            self.custom_input_picker = PickerStep::None;
+                            self.set_custom_input_picker(PickerStep::None);
                             self.direct_input_modal = false;
                         } else {
-                            self.custom_input_picker = PickerStep::AskInputType { event_slot };
+                            self.set_custom_input_picker(PickerStep::AskInputType { event_slot });
                         }
                         return Some(InGameMenuAction::Close);
                     }
@@ -2564,10 +2601,10 @@ impl TouchUi {
                     if inside([mdx + mdw - 68.0, mdy + 7.0, 54.0, 24.0]) {
                         self.held_modal_key = None;
                         if self.direct_input_modal {
-                            self.custom_input_picker = PickerStep::None;
+                            self.set_custom_input_picker(PickerStep::None);
                             self.direct_input_modal = false;
                         } else {
-                            self.custom_input_picker = PickerStep::AskInputType { event_slot };
+                            self.set_custom_input_picker(PickerStep::AskInputType { event_slot });
                         }
                         return Some(InGameMenuAction::Close);
                     }
@@ -2610,7 +2647,7 @@ impl TouchUi {
                                 ));
                             }
                             if settings.modal_auto_close && !self.modal_pin {
-                                self.custom_input_picker = PickerStep::None;
+                                self.set_custom_input_picker(PickerStep::None);
                                 self.direct_input_modal = false;
                                 self.floating_menu = false;
                             }
@@ -2858,7 +2895,7 @@ impl TouchUi {
                 self.mouse_speed_dragging = false;
                 self.gyro_sensitivity_dragging = false;
                 self.button_scale_dragging = false;
-                self.custom_input_picker = crate::android_touch::PickerStep::None;
+                self.set_custom_input_picker(crate::android_touch::PickerStep::None);
                 self.custom_kb_drag = None;
                 self.hub_scroll_drag = None;
                 return Some(InGameMenuAction::Close);
@@ -3076,13 +3113,33 @@ impl TouchUi {
                 }
                 let send_y = body_y + 340.0;
                 if inside([cx, send_y, cw, 44.0]) {
-                    self.custom_input_picker =
-                        crate::android_touch::PickerStep::AskInputType { event_slot: 0 };
+                    self.set_custom_input_picker(crate::android_touch::PickerStep::AskInputType { event_slot: 0 });
                     return Some(InGameMenuAction::Close);
                 }
                 let anim_y = body_y + 392.0;
                 if inside([cx, anim_y, cw, 46.0]) {
                     return Some(InGameMenuAction::ToggleGameAnimations);
+                }
+                let badge_w = 64.0;
+                let zoom_y = body_y + 468.0;
+                if inside([cx + cw - badge_w, zoom_y, badge_w, 46.0]) {
+                    return Some(InGameMenuAction::CycleModZoomFov);
+                }
+                if inside([cx, zoom_y, cw - badge_w - 4.0, 46.0]) {
+                    return Some(InGameMenuAction::ToggleModZoom);
+                }
+                let map_y = body_y + 522.0;
+                if inside([cx + cw - badge_w, map_y, badge_w, 46.0]) {
+                    return Some(InGameMenuAction::CycleModMinimapSize);
+                }
+                if inside([cx, map_y, cw - badge_w - 4.0, 46.0]) {
+                    return Some(InGameMenuAction::ToggleModMinimap);
+                }
+                if inside([cx, body_y + 576.0, cw, 46.0]) {
+                    return Some(InGameMenuAction::ToggleModSmartF3);
+                }
+                if inside([cx, body_y + 630.0, cw, 46.0]) {
+                    return Some(InGameMenuAction::ToggleCreativeOneTapStack);
                 }
             }
             1 => {
@@ -3276,8 +3333,7 @@ impl TouchUi {
                 }
                 let send_y = body_y + 244.0;
                 if inside([cx, send_y, cw, 40.0]) {
-                    self.custom_input_picker =
-                        crate::android_touch::PickerStep::AskInputType { event_slot: 0 };
+                    self.set_custom_input_picker(crate::android_touch::PickerStep::AskInputType { event_slot: 0 });
                     return Some(InGameMenuAction::Close);
                 }
                 let sys_y = body_y + 292.0;
@@ -3503,7 +3559,7 @@ impl TouchUi {
         // Scrollable Right Content Panel with scissor clip and tab transition slide
         let tab_slide = (1.0 - tab_ease) * 14.0;
         let content_height = match self.hub_tab {
-            0 => 452.0,
+            0 => 696.0,
             1 => 368.0,
             2 => 410.0,
             3 => 484.0,
@@ -3813,6 +3869,90 @@ impl TouchUi {
                     "In-Game Animations",
                     "Animated block textures, view bobbing, FOV transitions & menu motion",
                     Some(!settings.disable_game_animations),
+                    None,
+                );
+
+                // Built-in Android Mods & Split Creative UX
+                ui.text(
+                    Face::SemiBold,
+                    10.2,
+                    cx,
+                    body_y + 450.0,
+                    muted_c,
+                    "BUILT-IN MODS & UI",
+                );
+                let badge_w = 64.0;
+                let zoom_y = body_y + 468.0;
+                let zoom_lbl = format!("FOV {}°", settings.mod_zoom_fov.round() as i32);
+                draw_toggle_row(
+                    &mut ui,
+                    zoom_y,
+                    "Zoom Utility",
+                    "Tap Zoom chip or hold C key for telescope zoom",
+                    Some(settings.mod_zoom_enabled),
+                    None,
+                );
+                ui.rounded(cx + cw - badge_w, zoom_y + 8.0, badge_w - 6.0, 30.0, 8.0, card_sel);
+                ui.stroke_rounded(
+                    cx + cw - badge_w,
+                    zoom_y + 8.0,
+                    badge_w - 6.0,
+                    30.0,
+                    8.0,
+                    1.0,
+                    accent_hi,
+                );
+                ui.centered_fit(
+                    Face::SemiBold,
+                    9.8,
+                    [cx + cw - badge_w, zoom_y + 8.0, badge_w - 6.0, 30.0],
+                    accent_hi,
+                    &zoom_lbl,
+                );
+
+                let map_y = body_y + 522.0;
+                let map_lbl = format!("{}px", settings.mod_minimap_size.round() as i32);
+                draw_toggle_row(
+                    &mut ui,
+                    map_y,
+                    "Corner Minimap",
+                    "Live top-right surface terrain map & direction arrow",
+                    Some(settings.mod_minimap_enabled),
+                    None,
+                );
+                ui.rounded(cx + cw - badge_w, map_y + 8.0, badge_w - 6.0, 30.0, 8.0, card_sel);
+                ui.stroke_rounded(
+                    cx + cw - badge_w,
+                    map_y + 8.0,
+                    badge_w - 6.0,
+                    30.0,
+                    8.0,
+                    1.0,
+                    accent_hi,
+                );
+                ui.centered_fit(
+                    Face::SemiBold,
+                    9.8,
+                    [cx + cw - badge_w, map_y + 8.0, badge_w - 6.0, 30.0],
+                    accent_hi,
+                    &map_lbl,
+                );
+
+                draw_toggle_row(
+                    &mut ui,
+                    body_y + 576.0,
+                    "SmartF3 Overlay",
+                    "Compact mobile FPS, XYZ, facing & day/time readout",
+                    Some(settings.mod_smart_f3_enabled),
+                    None,
+                );
+
+                draw_toggle_row(
+                    &mut ui,
+                    body_y + 630.0,
+                    "Creative 1-Tap 64",
+                    "Grab a full stack (up to 64) on the first tap in Creative",
+                    Some(settings.creative_one_tap_stack),
                     None,
                 );
             }

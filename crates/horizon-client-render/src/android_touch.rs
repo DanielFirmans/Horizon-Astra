@@ -1028,18 +1028,10 @@ impl TouchControls {
                         && !self.swimming
                         && !self.mounted =>
                 {
-                    // The classic D-pad toggles crouching on a double tap.
-                    let now = Instant::now();
-                    if self
-                        .last_sneak_tap
-                        .take()
-                        .is_some_and(|t| now.duration_since(t) < Duration::from_millis(300))
-                    {
-                        Role::Button(Button::RightStick)
-                    } else {
-                        self.last_sneak_tap = Some(now);
-                        Role::Ignore
-                    }
+                    // Single tap toggles crouching on the classic D-pad (hold remains for flying/swimming/mounted).
+                    self.last_sneak_tap = None;
+                    self.latched_controls ^= 1 << (Control::Sneak as u16);
+                    Role::Ignore
                 }
                 Some(Control::Sprint)
                     if self.settings.sprint_toggle

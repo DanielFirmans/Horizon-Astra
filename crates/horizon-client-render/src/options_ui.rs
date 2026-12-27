@@ -2022,6 +2022,8 @@ pub struct OptionsUi {
     /// The page's layout at `layout_key`: shared by the drawing, the hit
     /// tests and the scroll, so all three read the same rectangles.
     layout_cache: Option<((f32, f32, u64, u32), std::sync::Arc<OptionsLayout>)>,
+    /// Inline feedback shown on the Diagnostics page after export/copy/open.
+    diag_status: Option<String>,
     /// How many layouts were made (the caching test).
     #[cfg(test)]
     layouts_built: u32,
@@ -2106,9 +2108,17 @@ impl Default for OptionsUi {
             wide_extras: Vec::new(),
             rev: 0,
             layout_cache: None,
+            diag_status: None,
             #[cfg(test)]
             layouts_built: 0,
         }
+    }
+}
+
+impl OptionsUi {
+    /// True while a scrollbar thumb or slider is actively dragged.
+    pub fn is_dragging_or_scrolling(&self) -> bool {
+        self.scrollbar_drag_y.is_some() || self.dragging.is_some()
     }
 }
 fn option_widget(s: &Settings, opt: Opt, x: f32, y: f32, w: f32) -> Widget {
@@ -5125,18 +5135,32 @@ impl OptionsUi {
                         Act::HudEditor => events.push(Event::HudEditor),
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
-                        Act::DiagExport => {
-                            if let Ok(path) = crate::android_runtime::diagnostics_export() {
+                        Act::DiagExport => match crate::android_runtime::diagnostics_export() {
+                            Ok(path) => {
+                                let name = std::path::Path::new(&path)
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or(&path);
+                                self.diag_status = Some(format!("Saved: {name} (path copied)"));
                                 events.push(Event::CopyText(path));
                             }
-                        }
+                            Err(e) => {
+                                self.diag_status = Some(format!("Export failed: {e}"));
+                            }
+                        },
                         Act::DiagCopy => {
                             events.push(Event::CopyText(
                                 crate::android_runtime::diagnostics_summary(),
                             ));
+                            self.diag_status = Some("Diagnostics summary copied".into());
                         }
                         Act::DiagOpenReports => {
-                            let _ = crate::android_runtime::open_documents("reports");
+                            let ok = crate::android_runtime::open_documents("reports");
+                            self.diag_status = Some(if ok {
+                                "Opened Reports folder".into()
+                            } else {
+                                "Cannot open Reports folder".into()
+                            });
                         }
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
                         Act::ToggleRecording => events.push(Event::ToggleRecording),

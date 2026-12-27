@@ -527,11 +527,35 @@ pub struct Settings {
     pub modal_auto_close: bool,
     #[serde(default)]
     pub snap_to_grid: bool,
+    /// Built-in Android Zoom utility toggle (hold/toggle Zoom key for zoomed FOV).
+    #[serde(default = "default_true")]
+    pub mod_zoom_enabled: bool,
+    /// Zoom target FOV in degrees (10..60).
+    #[serde(default = "default_zoom_fov")]
+    pub mod_zoom_fov: f32,
+    /// Built-in Android compact top-right terrain minimap toggle.
+    #[serde(default)]
+    pub mod_minimap_enabled: bool,
+    /// Minimap square size in GUI pixels (48..120).
+    #[serde(default = "default_minimap_size")]
+    pub mod_minimap_size: f32,
+    /// Built-in Android compact SmartF3 HUD readout toggle.
+    #[serde(default)]
+    pub mod_smart_f3_enabled: bool,
+    /// In Creative mode, tapping an item slot once grabs a full stack (up to 64).
+    #[serde(default = "default_true")]
+    pub creative_one_tap_stack: bool,
     /// Optional custom display names for the 14 built-in controls (empty = default Control::name()).
     #[serde(default)]
     pub control_labels: [String; 14],
     #[serde(deserialize_with = "deserialize_layouts")]
     pub layouts: [[Placement; 14]; 3],
+}
+fn default_zoom_fov() -> f32 {
+    30.0
+}
+fn default_minimap_size() -> f32 {
+    68.0
 }
 fn default_profile_name() -> String {
     "default".into()
@@ -671,6 +695,12 @@ impl Default for Settings {
             floating_buttons_opacity: default_full_opacity(),
             modal_auto_close: false,
             snap_to_grid: false,
+            mod_zoom_enabled: true,
+            mod_zoom_fov: default_zoom_fov(),
+            mod_minimap_enabled: false,
+            mod_minimap_size: default_minimap_size(),
+            mod_smart_f3_enabled: false,
+            creative_one_tap_stack: true,
             control_labels: std::array::from_fn(|_| String::new()),
             layouts,
         }

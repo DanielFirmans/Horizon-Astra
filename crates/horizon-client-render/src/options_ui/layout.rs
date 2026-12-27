@@ -297,6 +297,21 @@ impl OptionsUi {
                     Text::literal("Open Reports Folder"),
                     Act::DiagOpenReports,
                 ));
+                if let Some(status) = &self.diag_status {
+                    out.push(Widget {
+                        x: cx - 155.0,
+                        y: by + 50.0,
+                        w: 310.0,
+                        h: 10.0,
+                        kind: WKind::Text {
+                            text: Text::literal(status.clone()),
+                            color: 0xFF7BE88A,
+                            centered: true,
+                        },
+                        list: false,
+                        row: 0,
+                    });
+                }
                 out.push(done(h - 27.0));
                 top = 0.0;
                 bottom = 0.0;

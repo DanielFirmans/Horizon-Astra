@@ -126,6 +126,7 @@ impl Game<'_> {
                 catalog.get(&s.item).map_or(64, |i| i.max_stack),
             )
         };
+        let was_empty = self.carried.is_none();
         match click_display(&mut self.carried, shown.as_ref(), max, button, input) {
             DisplayClick::Hotbar(i, stack) if i < self.inventory.len() => {
                 self.inventory[i] = Some(stack);
@@ -137,8 +138,23 @@ impl Game<'_> {
             DisplayClick::Drop(stack) => {
                 self.player_drop(stack);
             }
-            _ => {}
+            _ => {
+                #[cfg(target_os = "android")]
+                if was_empty
+                    && button == 0
+                    && input == horizon_client::menu::Input::Pickup
+                    && self.android_touch_controls.settings.creative_one_tap_stack
+                    && let Some(c) = self.carried.as_mut()
+                {
+                    let m = max(c);
+                    if m > 1 {
+                        c.count = m;
+                    }
+                }
+            }
         }
+        #[cfg(not(target_os = "android"))]
+        let _ = was_empty;
         // handleCreativeModeItemAdd / broadcastChanges: a swapped-in hotbar slot goes out now.
         if self.remote.is_some() {
             self.send_creative_slots();
