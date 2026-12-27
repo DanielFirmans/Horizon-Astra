@@ -518,6 +518,10 @@ pub struct Settings {
     #[serde(default = "default_full_opacity")]
     pub modal_opacity: f32,
     #[serde(default = "default_full_opacity")]
+    pub keyboard_modal_opacity: f32,
+    #[serde(default = "default_full_opacity")]
+    pub mouse_modal_opacity: f32,
+    #[serde(default = "default_full_opacity")]
     pub floating_buttons_opacity: f32,
     #[serde(default)]
     pub modal_auto_close: bool,
@@ -662,6 +666,8 @@ impl Default for Settings {
             floating_k_pos: default_floating_pos(),
             floating_m_pos: default_floating_pos(),
             modal_opacity: default_full_opacity(),
+            keyboard_modal_opacity: default_full_opacity(),
+            mouse_modal_opacity: default_full_opacity(),
             floating_buttons_opacity: default_full_opacity(),
             modal_auto_close: false,
             snap_to_grid: false,
@@ -962,12 +968,22 @@ impl Settings {
             }
         }
         self.modal_opacity = if self.modal_opacity.is_finite() {
-            self.modal_opacity.clamp(0.2, 1.0)
+            self.modal_opacity.clamp(0.10, 1.0)
         } else {
             default_full_opacity()
         };
+        self.keyboard_modal_opacity = if self.keyboard_modal_opacity.is_finite() {
+            self.keyboard_modal_opacity.clamp(0.10, 1.0)
+        } else {
+            self.modal_opacity
+        };
+        self.mouse_modal_opacity = if self.mouse_modal_opacity.is_finite() {
+            self.mouse_modal_opacity.clamp(0.10, 1.0)
+        } else {
+            self.modal_opacity
+        };
         self.floating_buttons_opacity = if self.floating_buttons_opacity.is_finite() {
-            self.floating_buttons_opacity.clamp(0.2, 1.0)
+            self.floating_buttons_opacity.clamp(0.10, 1.0)
         } else {
             default_full_opacity()
         };
@@ -1287,6 +1303,8 @@ impl Settings {
         let prev_floating_k = self.floating_k_pos;
         let prev_floating_m = self.floating_m_pos;
         let prev_modal_opacity = self.modal_opacity;
+        let prev_kb_opacity = self.keyboard_modal_opacity;
+        let prev_ms_opacity = self.mouse_modal_opacity;
         let prev_btns_opacity = self.floating_buttons_opacity;
         let prev_modal_auto_close = self.modal_auto_close;
         let prev_invert_y = self.invert_y;
@@ -1312,6 +1330,8 @@ impl Settings {
         loaded.floating_k_pos = prev_floating_k;
         loaded.floating_m_pos = prev_floating_m;
         loaded.modal_opacity = prev_modal_opacity;
+        loaded.keyboard_modal_opacity = prev_kb_opacity;
+        loaded.mouse_modal_opacity = prev_ms_opacity;
         loaded.floating_buttons_opacity = prev_btns_opacity;
         loaded.modal_auto_close = prev_modal_auto_close;
         loaded.invert_y = prev_invert_y;
@@ -1353,6 +1373,8 @@ impl Settings {
         let prev_floating_k = self.floating_k_pos;
         let prev_floating_m = self.floating_m_pos;
         let prev_modal_opacity = self.modal_opacity;
+        let prev_kb_opacity = self.keyboard_modal_opacity;
+        let prev_ms_opacity = self.mouse_modal_opacity;
         let prev_btns_opacity = self.floating_buttons_opacity;
         let prev_modal_auto_close = self.modal_auto_close;
         let prev_invert_y = self.invert_y;
@@ -1370,6 +1392,8 @@ impl Settings {
         loaded.floating_k_pos = prev_floating_k;
         loaded.floating_m_pos = prev_floating_m;
         loaded.modal_opacity = prev_modal_opacity;
+        loaded.keyboard_modal_opacity = prev_kb_opacity;
+        loaded.mouse_modal_opacity = prev_ms_opacity;
         loaded.floating_buttons_opacity = prev_btns_opacity;
         loaded.modal_auto_close = prev_modal_auto_close;
         loaded.invert_y = prev_invert_y;
@@ -2046,6 +2070,8 @@ impl Settings {
         let prev_floating_k = self.floating_k_pos;
         let prev_floating_m = self.floating_m_pos;
         let prev_modal_opacity = self.modal_opacity;
+        let prev_kb_opacity = self.keyboard_modal_opacity;
+        let prev_ms_opacity = self.mouse_modal_opacity;
         let prev_btns_opacity = self.floating_buttons_opacity;
         let prev_modal_auto_close = self.modal_auto_close;
             let prev_invert_y = self.invert_y;
@@ -2062,6 +2088,8 @@ impl Settings {
             self.floating_k_pos = prev_floating_k;
             self.floating_m_pos = prev_floating_m;
             self.modal_opacity = prev_modal_opacity;
+            self.keyboard_modal_opacity = prev_kb_opacity;
+            self.mouse_modal_opacity = prev_ms_opacity;
             self.floating_buttons_opacity = prev_btns_opacity;
             self.modal_auto_close = prev_modal_auto_close;
             self.invert_y = prev_invert_y;
@@ -2103,6 +2131,8 @@ impl Settings {
         loaded.floating_k_pos = active.floating_k_pos;
         loaded.floating_m_pos = active.floating_m_pos;
         loaded.modal_opacity = active.modal_opacity;
+        loaded.keyboard_modal_opacity = active.keyboard_modal_opacity;
+        loaded.mouse_modal_opacity = active.mouse_modal_opacity;
         loaded.floating_buttons_opacity = active.floating_buttons_opacity;
         loaded.modal_auto_close = active.modal_auto_close;
         loaded.invert_y = active.invert_y;

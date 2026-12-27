@@ -537,6 +537,12 @@ impl Ui {
                 env.call_method(&self.native, "clearFocus", "()V", &[])?;
                 env.call_method(
                     &self.edit,
+                    "setFocusable",
+                    "(Z)V",
+                    &[JValue::Bool(1)],
+                )?;
+                env.call_method(
+                    &self.edit,
                     "setFocusableInTouchMode",
                     "(Z)V",
                     &[JValue::Bool(1)],

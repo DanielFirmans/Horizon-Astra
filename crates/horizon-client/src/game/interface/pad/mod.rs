@@ -484,6 +484,12 @@ impl Game<'_> {
             // held again after it.
             _ if self.scripted_run() => None,
             Some(state) => Some(state),
+            #[cfg(target_os = "android")]
+            None => {
+                horizon_client_render::android_runtime::poll_gamepad_connections();
+                Some(horizon_client_render::android_runtime::pad_state())
+            }
+            #[cfg(not(target_os = "android"))]
             None => Some(self.pad.read()),
         };
         // With a tap that began and ended since the last poll. One from a time the pad wasn't

@@ -276,6 +276,57 @@ pub fn ime_poll() -> Vec<ImeEvent> {
     IME.get().map_or_else(Vec::new, |h| (h.poll)())
 }
 
+static IME_MULTILINE: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+pub fn install_ime_multiline(hook: fn(&str)) {
+    let _ = IME_MULTILINE.set(hook);
+}
+pub fn ime_show_multiline(text: &str) {
+    if let Some(hook) = IME_MULTILINE.get() {
+        hook(text);
+    } else {
+        ime_show(text);
+    }
+}
+
+static OPEN_DOCUMENTS: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
+pub fn install_open_documents(hook: fn(&str) -> bool) {
+    let _ = OPEN_DOCUMENTS.set(hook);
+}
+pub fn open_documents(id: &str) -> bool {
+    OPEN_DOCUMENTS.get().is_some_and(|hook| hook(id))
+}
+
+static POLL_GAMEPADS: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+pub fn install_poll_gamepads(hook: fn()) {
+    let _ = POLL_GAMEPADS.set(hook);
+}
+pub fn poll_gamepad_connections() {
+    if let Some(hook) = POLL_GAMEPADS.get() {
+        hook();
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct DiagnosticsHooks {
+    pub summary: fn() -> String,
+    pub export: fn() -> Result<String, String>,
+}
+static DIAGNOSTICS: std::sync::OnceLock<DiagnosticsHooks> = std::sync::OnceLock::new();
+pub fn install_diagnostics(hooks: DiagnosticsHooks) {
+    let _ = DIAGNOSTICS.set(hooks);
+}
+pub fn diagnostics_summary() -> String {
+    DIAGNOSTICS
+        .get()
+        .map_or_else(|| "Diagnostics unavailable.".to_owned(), |h| (h.summary)())
+}
+pub fn diagnostics_export() -> Result<String, String> {
+    DIAGNOSTICS
+        .get()
+        .ok_or_else(|| "Diagnostics unavailable.".to_owned())
+        .and_then(|h| (h.export)())
+}
+
 static OPEN_URL: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
 pub fn install_open_url(hook: fn(&str) -> bool) {
     let _ = OPEN_URL.set(hook);

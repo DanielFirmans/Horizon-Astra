@@ -257,6 +257,18 @@ fn android_main(app: AndroidApp) {
     }
     crate::official_install::configure_download_cache_dir(cache);
     horizon_client::android_runtime::install_open_url(platform::open_url);
+    horizon_client::android_runtime::install_ime_multiline(platform::show_multiline);
+    horizon_client::android_runtime::install_open_documents(platform::open_documents);
+    horizon_client::android_runtime::install_poll_gamepads(platform::poll_gamepad_connections);
+    horizon_client::android_runtime::install_diagnostics(
+        horizon_client::android_runtime::DiagnosticsHooks {
+            summary: || diagnostics::summary(&std::env::current_dir().unwrap_or_default()),
+            export: || {
+                diagnostics::export(&std::env::current_dir().unwrap_or_default())
+                    .map(|p| p.display().to_string())
+            },
+        },
+    );
     horizon_client::android_runtime::install_clipboard(
         horizon_client::android_runtime::ClipboardHooks {
             get: platform::clipboard_get,

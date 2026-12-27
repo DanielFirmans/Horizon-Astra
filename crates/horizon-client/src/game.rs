@@ -2841,7 +2841,22 @@ impl Game<'_> {
             let eye = [x, y + f64::from(e.eye_height), z];
             return Some((eye, pick_view_vector(e.y_rot, e.x_rot)));
         }
-        Some((self.eye_position()?, pick_view_vector(self.yaw, self.pitch)))
+        let forward = pick_view_vector(self.yaw, self.pitch);
+        #[cfg(target_os = "android")]
+        let forward = {
+            if let Some(point) = self.android_touch_controls.aim {
+                let fov = f64::from(self.settings.fov);
+                let [w, h] = self.android_surface_size();
+                let aspect = f64::from(w) / f64::from(h.max(1));
+                let up = pick_view_vector(self.yaw, self.pitch - 90.0);
+                horizon_client_render::android_touch::screen_direction(
+                    forward, up, point, aspect, fov,
+                )
+            } else {
+                forward
+            }
+        };
+        Some((self.eye_position()?, forward))
     }
     /// `Player.blockInteractionRange`: the block pick's and mining's reach.
     fn reach(&self) -> f64 {

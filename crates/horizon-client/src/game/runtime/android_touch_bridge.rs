@@ -27,6 +27,10 @@ const MODAL_HOLD_DURATION: Duration = Duration::from_millis(220);
 pub(in crate::game) struct AndroidTouchHeld {
     /// Active menu/UI pointer touch id (when forwarding touches to Minecraft menus).
     ui_touch: Option<u64>,
+    /// Universal vertical touch scroll state `(touch_id, start_y, last_y, scrolling)`.
+    ui_scroll: Option<(u64, f32, f32, bool)>,
+    /// Starting X of active UI touch to distinguish horizontal slider drags from vertical scrolls.
+    ui_start_x: f32,
     /// Keys currently held by the on-screen touch controls (joystick, D-pad, jump, sneak, sprint).
     pad_keys: HashSet<KeyCode>,
     /// Whether the on-screen touch Attack / Use buttons are currently held.
@@ -36,6 +40,10 @@ pub(in crate::game) struct AndroidTouchHeld {
     modal_keys: Vec<(KeyCode, Instant)>,
     /// Mouse buttons tapped from the K/M modal in-world, with release deadline.
     modal_mouse: Vec<(MouseButton, Instant)>,
+    /// Keys persistently latched ON via Hold mode in K/M modals (multi-key combos like F3+G).
+    latched_keys: HashSet<KeyCode>,
+    /// Mouse buttons persistently latched ON via Hold mode in M modal (long-press LMB/RMB).
+    latched_mouse: HashSet<MouseButton>,
     /// Toggle-latched Sneak/Sprint from the K/M modal.
     modal_sneak: bool,
     modal_sprint: bool,
@@ -59,11 +67,11 @@ const CHAT_HELPER_BUTTONS: [(&str, Option<KeyCode>); 6] = [
 fn chat_helper_rects(w: f32, h: f32) -> [([f32; 4], &'static str, Option<KeyCode>); 6] {
     let bh = 22.0;
     let gap = 3.0;
-    let widths = [24.0, 24.0, 32.0, 24.0, 24.0, 42.0];
+    let widths = [24.0, 24.0, 32.0, 24.0, 24.0, 28.0];
     let total_w: f32 = widths.iter().sum::<f32>() + gap * (widths.len() - 1) as f32;
-    let mut x = (w - total_w - 6.0).max(4.0);
-    // Keep clearly above the bottom chat input box (y = h - 14..h - 2).
-    let y = (h - 42.0).max(4.0);
+    let mut x = (w - total_w - 4.0).max(4.0);
+    // Flush directly above the vanilla chat input bar (y = h - 14..h - 2).
+    let y = (h - 14.0 - bh - 3.0).max(4.0);
     std::array::from_fn(|i| {
         let bw = widths[i];
         let r = [x, y, bw, bh];
@@ -178,9 +186,50 @@ pub fn android_game(arguments: Vec<String>) -> Result<Box<dyn ApplicationHandler
     Ok(Box::new(App::Loading(Box::new(loading))))
 }
 
+#[cfg(not(target_os = "android"))]
+impl Game<'_> {
+    pub(super) fn android_suppress_crosshair(&self) -> bool {
+        false
+    }
+}
+
 #[cfg(target_os = "android")]
 impl Game<'_> {
-    fn android_surface_size(&self) -> [u32; 2] {
+    pub(super) fn android_suppress_crosshair(&self) -> bool {
+        !self.android_touch_controls.settings.crosshair()
+            && !self.settings.controller.enabled
+            && !self.android_touch_ui.virtual_mouse
+    }
+
+    fn android_focused_initial_text(&mut self) -> String {
+        if let Some(edit) = self.focused_text_edit(None) {
+            return edit.value;
+        }
+        if self.screen == Screen::Options {
+            if let Some(v) = self.ui.options.focused_text_value() {
+                return v;
+            }
+        }
+        String::new()
+    }
+
+    fn android_set_toggle_key(&mut self, key: KeyCode, down: bool) {
+        let slot = match key {
+            KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(0usize),
+            KeyCode::ControlLeft | KeyCode::ControlRight => Some(1usize),
+            _ => None,
+        };
+        if let Some(slot) = slot {
+            self.toggles.0[slot].set_down(down, false);
+            self.sync_toggle(slot);
+            if slot == 1 && !down && let Some(player) = &mut self.player {
+                player.sprinting = false;
+            }
+        }
+        let _ = self.mapped_key(key, down, false, key, Source::Pad);
+    }
+
+    pub(super) fn android_surface_size(&self) -> [u32; 2] {
         self.renderer
             .as_ref()
             .filter(|r| r.config.width > 0 && r.config.height > 0)
@@ -211,7 +260,7 @@ impl Game<'_> {
     fn android_release_pad_inputs(&mut self) {
         let keys: Vec<KeyCode> = self.android_touch_held.pad_keys.drain().collect();
         for key in keys {
-            let _ = self.mapped_key(key, false, false, key, Source::Pad);
+            self.android_set_toggle_key(key, false);
         }
         if self.android_touch_held.pad_attack {
             self.android_touch_held.pad_attack = false;
@@ -231,7 +280,7 @@ impl Game<'_> {
         for (key, until) in modal_keys {
             if !force_all && now < until {
                 keep_keys.push((key, until));
-            } else {
+            } else if !self.android_touch_held.latched_keys.contains(&key) {
                 self.physical_keys.remove(&key);
                 let _ = self.mapped_key(key, false, false, key, Source::Pad);
             }
@@ -243,41 +292,78 @@ impl Game<'_> {
         for (btn, until) in modal_mouse {
             if !force_all && now < until {
                 keep_mouse.push((btn, until));
-            } else {
+            } else if !self.android_touch_held.latched_mouse.contains(&btn) {
                 let _ = self.play_mouse(btn, false);
             }
         }
         self.android_touch_held.modal_mouse = keep_mouse;
 
         if force_all {
+            let latched_k: Vec<KeyCode> = self.android_touch_held.latched_keys.drain().collect();
+            for key in latched_k {
+                self.physical_keys.remove(&key);
+                self.android_set_toggle_key(key, false);
+            }
+            let latched_m: Vec<MouseButton> =
+                self.android_touch_held.latched_mouse.drain().collect();
+            for btn in latched_m {
+                let _ = self.play_mouse(btn, false);
+            }
+            self.android_touch_ui.latched_modal_tokens.clear();
             if self.android_touch_held.modal_sneak {
                 self.android_touch_held.modal_sneak = false;
-                let _ = self.mapped_key(
-                    KeyCode::ShiftLeft,
-                    false,
-                    false,
-                    KeyCode::ShiftLeft,
-                    Source::Pad,
-                );
+                self.android_set_toggle_key(KeyCode::ShiftLeft, false);
             }
             if self.android_touch_held.modal_sprint {
                 self.android_touch_held.modal_sprint = false;
-                let _ = self.mapped_key(
-                    KeyCode::ControlLeft,
-                    false,
-                    false,
-                    KeyCode::ControlLeft,
-                    Source::Pad,
-                );
-                if let Some(player) = &mut self.player {
-                    player.sprinting = false;
-                }
+                self.android_set_toggle_key(KeyCode::ControlLeft, false);
             }
         }
     }
 
     fn android_sync_pad_state(&mut self) {
         use horizon_client_input::gamepad::Button;
+        // Consume top-bar center action requests (Debug, Chat, Settings, Perspective).
+        let chat_req = std::mem::take(&mut self.android_touch_controls.chat_requested);
+        let settings_req = std::mem::take(&mut self.android_touch_controls.settings_requested);
+        let debug_req = std::mem::take(&mut self.android_touch_controls.debug_requested);
+        let perspective_req = std::mem::take(&mut self.android_touch_controls.perspective_requested);
+        if debug_req {
+            let _ = self.key_pressed(KeyCode::F3, KeyCode::F3);
+        }
+        if perspective_req {
+            let _ = self.key_pressed(KeyCode::F5, KeyCode::F5);
+        }
+        if settings_req {
+            let _ = self.open_pause_screen();
+            return;
+        }
+        if chat_req {
+            self.open_chat_method("");
+            if !(self.android_touch_ui.modal_pin
+                && matches!(
+                    self.android_touch_ui.custom_input_picker,
+                    horizon_client_render::android_touch::PickerStep::Keyboard { .. }
+                ))
+            {
+                let initial = self.android_focused_initial_text();
+                horizon_client_render::android_runtime::ime_show(&initial);
+                self.ime_allowed = true;
+            }
+            return;
+        }
+        // Drain queued custom / Offhand touch events.
+        let custom_events = self.android_touch_controls.take_custom_events();
+        for (tok, down) in custom_events {
+            if tok == "action:key.swapOffhand" || tok == "key.swapOffhand" {
+                if down {
+                    let _ = self.key_pressed(KeyCode::KeyF, KeyCode::KeyF);
+                }
+            } else if down {
+                self.android_send_custom_input_no_loop(&tok);
+            }
+        }
+
         if self.pad_in_menu() || self.player.is_none() || self.android_touch_controls.editor.is_some()
         {
             if !self.android_touch_held.pad_keys.is_empty()
@@ -306,10 +392,18 @@ impl Game<'_> {
         if state.held(Button::South) {
             desired.insert(KeyCode::Space);
         }
-        if state.held(Button::RightStick) || self.android_touch_held.modal_sneak {
+        if state.held(Button::RightStick)
+            || self.android_touch_held.modal_sneak
+            || self.android_touch_held.latched_keys.contains(&KeyCode::ShiftLeft)
+            || self.android_touch_held.latched_keys.contains(&KeyCode::ShiftRight)
+        {
             desired.insert(KeyCode::ShiftLeft);
         }
-        if state.held(Button::LeftStick) || self.android_touch_held.modal_sprint {
+        if state.held(Button::LeftStick)
+            || self.android_touch_held.modal_sprint
+            || self.android_touch_held.latched_keys.contains(&KeyCode::ControlLeft)
+            || self.android_touch_held.latched_keys.contains(&KeyCode::ControlRight)
+        {
             desired.insert(KeyCode::ControlLeft);
         }
         if state.held(Button::North) {
@@ -331,7 +425,7 @@ impl Game<'_> {
             .collect();
         for key in to_release {
             self.android_touch_held.pad_keys.remove(&key);
-            let _ = self.mapped_key(key, false, false, key, Source::Pad);
+            self.android_set_toggle_key(key, false);
         }
         let to_press: Vec<KeyCode> = desired
             .difference(&self.android_touch_held.pad_keys)
@@ -339,11 +433,19 @@ impl Game<'_> {
             .collect();
         for key in to_press {
             self.android_touch_held.pad_keys.insert(key);
-            let _ = self.mapped_key(key, true, false, key, Source::Pad);
+            self.android_set_toggle_key(key, true);
         }
 
-        let want_attack = state.triggers[1] > 0.5;
-        let want_use = state.triggers[0] > 0.5;
+        let want_attack = state.triggers[1] > 0.5
+            || self
+                .android_touch_held
+                .latched_mouse
+                .contains(&MouseButton::Left);
+        let want_use = state.triggers[0] > 0.5
+            || self
+                .android_touch_held
+                .latched_mouse
+                .contains(&MouseButton::Right);
         if want_attack != self.android_touch_held.pad_attack {
             self.android_touch_held.pad_attack = want_attack;
             let _ = self.play_mouse(MouseButton::Left, want_attack);
@@ -364,6 +466,20 @@ impl Game<'_> {
             self.android_touch_held
                 .modal_mouse
                 .push((btn, Instant::now() + Duration::from_millis(90)));
+        }
+    }
+
+    fn android_send_custom_input_no_loop(&mut self, token: &str) {
+        let resolved = token
+            .strip_prefix("action:")
+            .map_or(token, |m| horizon_client::keybinds::KeyBinds::default_of(m));
+        if let Some(btn) = horizon_client::keybinds::mouse_button(resolved) {
+            let _ = self.play_mouse(btn, true);
+            self.android_touch_held
+                .modal_mouse
+                .push((btn, Instant::now() + MODAL_HOLD_DURATION));
+        } else if let Some(key) = horizon_client::keybinds::key_code(resolved) {
+            let _ = self.key_pressed(key, key);
         }
     }
 
@@ -467,7 +583,8 @@ impl Game<'_> {
         self.android_release_modal_holds(false);
         self.android_sync_pad_state();
         if self.android_touch_held.dirty_save
-            && !self.android_touch_ui.modal_opacity_dragging
+            && !self.android_touch_ui.keyboard_modal_opacity_dragging
+            && !self.android_touch_ui.mouse_modal_opacity_dragging
             && !self.android_touch_ui.floating_buttons_opacity_dragging
             && !self.android_touch_ui.sensitivity_dragging
             && !self.android_touch_ui.mouse_speed_dragging
@@ -532,37 +649,89 @@ impl Game<'_> {
         }
         self.android_touch_ui.draw(hud, &self.gui.atlas, in_menu);
 
-        // Chat Helper Bar (bottom-right: ↑ ↓ Tab ← → Paste)
+        // Authentic Minecraft stone-bevel Chat Helper Bar (↑ ↓ Tab ← → Clipboard) flush above input bar.
         if self.screen == Screen::Chat && self.title.is_none() {
-            let theme = crate::android_ui_theme::active_theme();
             let rects = chat_helper_rects(hud.width, hud.height);
             let mut ui = crate::android_ui_theme::Ui::new(&self.gui.atlas, hud, (0.0, 0.0));
             let s = ui.batch.scale / ui.density;
-            for (r, label, _) in rects {
+            let white = 0xFFFF_FFFFu32;
+            let shadow = 0xFF20_2020u32;
+            for (r, label, key_opt) in rects {
                 let [rx, ry, rw, rh] = [r[0] * s, r[1] * s, r[2] * s, r[3] * s];
-                ui.rounded(
-                    rx,
-                    ry,
-                    rw,
-                    rh,
-                    5.0,
-                    crate::android_ui_theme::color::with_alpha(theme.bg_solid, 0.88),
-                );
-                ui.border(
-                    rx,
-                    ry,
-                    rw,
-                    rh,
-                    5.0,
-                    crate::android_ui_theme::color::with_alpha(theme.accent, 0.85),
-                );
-                ui.centered_fit(
-                    crate::android_ui_theme::Face::SemiBold,
-                    9.5,
-                    [rx, ry, rw, rh],
-                    theme.text_primary,
-                    label,
-                );
+                crate::touch_ui::draw_mcpe_bevel_button(&mut ui, [rx, ry, rw, rh], 0.94, false, Some(""));
+                let cx = rx + rw * 0.5;
+                let cy = ry + rh * 0.5;
+                match key_opt {
+                    Some(KeyCode::ArrowUp) => {
+                        let px = (s * 1.15).max(1.2);
+                        for (ox, oy, c) in [(0.8, 0.8, shadow), (0.0, 0.0, white)] {
+                            ui.fill(cx - px * 0.5 + ox, cy - px * 3.0 + oy, px, px * 6.0, c);
+                            ui.fill(cx - px * 1.5 + ox, cy - px * 2.0 + oy, px, px, c);
+                            ui.fill(cx + px * 0.5 + ox, cy - px * 2.0 + oy, px, px, c);
+                            ui.fill(cx - px * 2.5 + ox, cy - px * 1.0 + oy, px, px, c);
+                            ui.fill(cx + px * 1.5 + ox, cy - px * 1.0 + oy, px, px, c);
+                        }
+                    }
+                    Some(KeyCode::ArrowDown) => {
+                        let px = (s * 1.15).max(1.2);
+                        for (ox, oy, c) in [(0.8, 0.8, shadow), (0.0, 0.0, white)] {
+                            ui.fill(cx - px * 0.5 + ox, cy - px * 3.0 + oy, px, px * 6.0, c);
+                            ui.fill(cx - px * 1.5 + ox, cy + px * 1.0 + oy, px, px, c);
+                            ui.fill(cx + px * 0.5 + ox, cy + px * 1.0 + oy, px, px, c);
+                            ui.fill(cx - px * 2.5 + ox, cy + oy, px, px, c);
+                            ui.fill(cx + px * 1.5 + ox, cy + oy, px, px, c);
+                        }
+                    }
+                    Some(KeyCode::ArrowLeft) => {
+                        let px = (s * 1.15).max(1.2);
+                        for (ox, oy, c) in [(0.8, 0.8, shadow), (0.0, 0.0, white)] {
+                            ui.fill(cx - px * 3.0 + ox, cy - px * 0.5 + oy, px * 6.0, px, c);
+                            ui.fill(cx - px * 2.0 + ox, cy - px * 1.5 + oy, px, px, c);
+                            ui.fill(cx - px * 2.0 + ox, cy + px * 0.5 + oy, px, px, c);
+                            ui.fill(cx - px * 1.0 + ox, cy - px * 2.5 + oy, px, px, c);
+                            ui.fill(cx - px * 1.0 + ox, cy + px * 1.5 + oy, px, px, c);
+                        }
+                    }
+                    Some(KeyCode::ArrowRight) => {
+                        let px = (s * 1.15).max(1.2);
+                        for (ox, oy, c) in [(0.8, 0.8, shadow), (0.0, 0.0, white)] {
+                            ui.fill(cx - px * 3.0 + ox, cy - px * 0.5 + oy, px * 6.0, px, c);
+                            ui.fill(cx + px * 1.0 + ox, cy - px * 1.5 + oy, px, px, c);
+                            ui.fill(cx + px * 1.0 + ox, cy + px * 0.5 + oy, px, px, c);
+                            ui.fill(cx + oy * 0.0 + ox, cy - px * 2.5 + oy, px, px, c);
+                            ui.fill(cx + ox, cy + px * 1.5 + oy, px, px, c);
+                        }
+                    }
+                    None => {
+                        // Crisp pixel Clipboard / Paste icon.
+                        let px = (s * 1.05).max(1.1);
+                        for (ox, oy, c) in [(0.8, 0.8, shadow), (0.0, 0.0, white)] {
+                            ui.fill(cx - px * 3.0 + ox, cy - px * 3.0 + oy, px * 6.0, px, c);
+                            ui.fill(cx - px * 3.0 + ox, cy + px * 3.0 + oy, px * 6.0, px, c);
+                            ui.fill(cx - px * 3.0 + ox, cy - px * 3.0 + oy, px, px * 7.0, c);
+                            ui.fill(cx + px * 2.0 + ox, cy - px * 3.0 + oy, px, px * 7.0, c);
+                            ui.fill(cx - px * 1.5 + ox, cy - px * 4.0 + oy, px * 3.0, px * 1.8, c);
+                            ui.fill(cx - px * 1.5 + ox, cy - px * 0.5 + oy, px * 3.0, px * 0.9, c);
+                            ui.fill(cx - px * 1.5 + ox, cy + px * 1.2 + oy, px * 2.2, px * 0.9, c);
+                        }
+                    }
+                    _ => {
+                        ui.centered_fit(
+                            crate::android_ui_theme::Face::SemiBold,
+                            9.6,
+                            [rx + 0.8, ry + 0.8, rw, rh],
+                            shadow,
+                            label,
+                        );
+                        ui.centered_fit(
+                            crate::android_ui_theme::Face::SemiBold,
+                            9.6,
+                            [rx, ry, rw, rh],
+                            white,
+                            label,
+                        );
+                    }
+                }
             }
         }
 
@@ -575,10 +744,11 @@ impl Game<'_> {
 
     /// Routes touch events on Android to:
     /// 1. HUD Layout Editor (when open)
-    /// 2. Floating K / M / ... buttons, Control Hub, K/M modals & Return-to-Launcher dialog
-    /// 3. Chat Helper Bar (↑ ↓ Tab ← → Paste)
+    /// 2. Floating K / M / ... buttons, Control Hub, K/M modals (respecting Pin pass-through) & Launcher dialog
+    /// 3. Chat Helper Bar (↑ ↓ Tab ← → Clipboard)
     /// 4. Top-right Back button (in menus)
-    /// 5. Menu mouse forwarding (when in menus) OR full multi-touch in-game controls
+    /// 5. In-inventory touch overlay buttons (`...` closes inventory, `↓` toggles shift)
+    /// 6. Universal touch scroll & menu mouse forwarding OR full multi-touch in-game controls
     pub(super) fn android_handle_touch(
         &mut self,
         event_loop: &dyn event_loop::EventLoopCtl,
@@ -630,14 +800,17 @@ impl Game<'_> {
                     },
                 );
             }
+            self.android_touch_held.ui_scroll = None;
             self.android_apply_menu_action(event_loop, action);
             return true;
         }
+        let picker_blocking = self.android_touch_ui.custom_input_picker
+            != horizon_client_render::android_touch::PickerStep::None
+            && !self.android_touch_ui.modal_pin;
         if self.android_touch_ui.floating_menu
             || self.android_touch_ui.confirm_launcher_open
             || self.android_touch_ui.presets_modal_open
-            || self.android_touch_ui.custom_input_picker
-                != horizon_client_render::android_touch::PickerStep::None
+            || picker_blocking
         {
             if self.android_touch_held.ui_touch.take().is_some() {
                 self.handle_window_event_inner(
@@ -652,7 +825,7 @@ impl Game<'_> {
             return true;
         }
 
-        // 3. Chat Helper Bar (↑ ↓ Tab ← → Paste)
+        // 3. Chat Helper Bar (↑ ↓ Tab ← → Clipboard)
         if self.screen == Screen::Chat && self.title.is_none() && touch.phase == TouchPhase::Started
         {
             for (r, _, key_opt) in chat_helper_rects(gw, gh) {
@@ -688,13 +861,49 @@ impl Game<'_> {
             }
         }
 
-        // 5. In-world multi-touch controls (MCPE / GoyControl)
+        // 5. In-inventory MCPE overlay buttons (`...` closes inventory, `↓` toggles shift-click)
+        if matches!(self.screen, Screen::Inventory | Screen::Creative)
+            && self.android_touch_controls.settings.control_style
+                == horizon_client_render::android_touch::ControlStyle::Mcpe
+            && self.player.is_some()
+        {
+            use horizon_client_render::android_touch::Control;
+            self.android_touch_controls
+                .viewport(gw.max(1.0) as u32, gh.max(1.0) as u32);
+            self.android_touch_controls.in_menu = true;
+            self.android_touch_controls.in_inventory = true;
+            if let Some(hit_ctrl) = self.android_touch_controls.control_at(p_norm) {
+                if hit_ctrl == Control::Inventory {
+                    if touch.phase == TouchPhase::Started {
+                        self.audio.play_button_click();
+                        let _ = self.pad_back();
+                    }
+                    return true;
+                }
+                if hit_ctrl == Control::Sneak {
+                    match touch.phase {
+                        TouchPhase::Started => {
+                            self.android_touch_controls.inventory_shift =
+                                !self.android_touch_controls.inventory_shift;
+                            self.android_set_toggle_key(
+                                KeyCode::ShiftLeft,
+                                self.android_touch_controls.inventory_shift,
+                            );
+                        }
+                        TouchPhase::Moved | TouchPhase::Ended | TouchPhase::Cancelled => {}
+                    }
+                    return true;
+                }
+            }
+        }
+
+        // 6. In-world multi-touch controls (MCPE / GoyControl)
         if !in_menu && self.player.is_some() {
             if touch.phase == TouchPhase::Cancelled {
                 self.android_release_pad_inputs();
                 return true;
             }
-            if touch.phase == TouchPhase::Started {
+            if touch.phase == TouchPhase::Started && !self.ui.hide_gui {
                 if let Some(slot) =
                     horizon_client_render::android_touch::hotbar_slot(gw, gh, p_gui)
                 {
@@ -724,11 +933,16 @@ impl Game<'_> {
             return true;
         }
 
-        // 6. Menu touch-to-pointer forwarding (Title, Options, Realms, Single Biome, Inventory, Chat)
+        // 7. Universal vertical touch scrolling + menu touch-to-pointer forwarding
+        let scrollable_menu = !matches!(self.screen, Screen::Inventory | Screen::Creative)
+            || self.screen == Screen::Creative;
         match touch.phase {
             TouchPhase::Started => {
                 if self.android_touch_held.ui_touch.is_none() {
                     self.android_touch_held.ui_touch = Some(touch.id);
+                    self.android_touch_held.ui_start_x = p_gui[0];
+                    self.android_touch_held.ui_scroll =
+                        scrollable_menu.then_some((touch.id, p_gui[1], p_gui[1], false));
                     self.handle_window_event_inner(
                         event_loop,
                         WindowEvent::CursorMoved {
@@ -749,6 +963,45 @@ impl Game<'_> {
             }
             TouchPhase::Moved => {
                 if self.android_touch_held.ui_touch == Some(touch.id) {
+                    if let Some((sid, start_y, last_y, mut scrolling)) =
+                        self.android_touch_held.ui_scroll
+                        && sid == touch.id
+                    {
+                        let total_dy = p_gui[1] - start_y;
+                        let total_dx = (p_gui[0] - self.android_touch_held.ui_start_x).abs();
+                        // Only promote to vertical scroll when moving clearly vertically (never hijack horizontal sliders).
+                        if !scrolling && total_dy.abs() > 8.0 && total_dy.abs() > total_dx * 1.25 {
+                            scrolling = true;
+                            // Cancel the pending press so dragging a list never triggers the button underneath.
+                            self.handle_window_event_inner(
+                                event_loop,
+                                WindowEvent::MouseInput {
+                                    device_id: DeviceId::dummy(),
+                                    state: ElementState::Released,
+                                    button: MouseButton::Left,
+                                },
+                            );
+                        }
+                        if scrolling {
+                            let step_dy = p_gui[1] - last_y;
+                            if step_dy.abs() > 0.25 {
+                                let lines = (step_dy / 14.0).clamp(-4.0, 4.0);
+                                self.handle_window_event_inner(
+                                    event_loop,
+                                    WindowEvent::MouseWheel {
+                                        device_id: DeviceId::dummy(),
+                                        delta: MouseScrollDelta::LineDelta(0.0, lines),
+                                        phase: TouchPhase::Moved,
+                                    },
+                                );
+                            }
+                            self.android_touch_held.ui_scroll =
+                                Some((sid, start_y, p_gui[1], true));
+                            return true;
+                        }
+                        self.android_touch_held.ui_scroll =
+                            Some((sid, start_y, p_gui[1], false));
+                    }
                     self.handle_window_event_inner(
                         event_loop,
                         WindowEvent::CursorMoved {
@@ -762,33 +1015,62 @@ impl Game<'_> {
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 if self.android_touch_held.ui_touch == Some(touch.id) {
                     self.android_touch_held.ui_touch = None;
-                    self.handle_window_event_inner(
-                        event_loop,
-                        WindowEvent::CursorMoved {
-                            device_id: DeviceId::dummy(),
-                            position: touch.location,
-                        },
-                    );
-                    self.handle_window_event_inner(
-                        event_loop,
-                        WindowEvent::MouseInput {
-                            device_id: DeviceId::dummy(),
-                            state: ElementState::Released,
-                            button: MouseButton::Left,
-                        },
-                    );
-                    if touch.phase == TouchPhase::Ended {
-                        let focused = self.text_field_focused();
-                        if focused {
-                            let initial = self
-                                .focused_text_edit(None)
-                                .map(|e| e.value)
-                                .unwrap_or_default();
-                            horizon_client_render::android_runtime::ime_show(&initial);
-                            self.ime_allowed = true;
-                        } else if self.ime_allowed {
-                            self.sync_ime();
+                    let was_scrolling = self
+                        .android_touch_held
+                        .ui_scroll
+                        .take()
+                        .is_some_and(|(_, _, _, s)| s);
+                    if !was_scrolling {
+                        self.handle_window_event_inner(
+                            event_loop,
+                            WindowEvent::CursorMoved {
+                                device_id: DeviceId::dummy(),
+                                position: touch.location,
+                            },
+                        );
+                        self.handle_window_event_inner(
+                            event_loop,
+                            WindowEvent::MouseInput {
+                                device_id: DeviceId::dummy(),
+                                state: ElementState::Released,
+                                button: MouseButton::Left,
+                            },
+                        );
+                        if touch.phase == TouchPhase::Ended {
+                            let pin_k_open = self.android_touch_ui.modal_pin
+                                && matches!(
+                                    self.android_touch_ui.custom_input_picker,
+                                    horizon_client_render::android_touch::PickerStep::Keyboard { .. }
+                                );
+                            let focused = self.text_field_focused();
+                            if focused && !pin_k_open {
+                                let initial = self.android_focused_initial_text();
+                                let is_book = matches!(
+                                    self.book,
+                                    Some(super::books::BookScreen::Edit { .. })
+                                );
+                                if is_book {
+                                    horizon_client_render::android_runtime::ime_show_multiline(
+                                        &initial,
+                                    );
+                                } else {
+                                    horizon_client_render::android_runtime::ime_show(&initial);
+                                }
+                                self.ime_allowed = true;
+                            } else if !focused && self.ime_allowed {
+                                self.sync_ime();
+                            }
                         }
+                    }
+                    // Clear sticky white hover border on menus after lifting finger.
+                    if !self.android_touch_ui.virtual_mouse {
+                        self.handle_window_event_inner(
+                            event_loop,
+                            WindowEvent::CursorMoved {
+                                device_id: DeviceId::dummy(),
+                                position: winit::dpi::PhysicalPosition::new(-1000.0, -1000.0),
+                            },
+                        );
                     }
                 }
                 true
@@ -908,23 +1190,59 @@ impl Game<'_> {
                 }
             }
             InGameMenuAction::OpenLogs => {
-                self.chat_line(horizon_client::text::Text::literal(
-                    "Logs are stored in the Horizon game folder's logs/ directory.",
-                ));
+                if !horizon_client_render::android_runtime::open_documents("reports") {
+                    self.chat_line(horizon_client::text::Text::literal(
+                        "Logs are stored in the Horizon game folder's logs/ directory.",
+                    ));
+                }
             }
-            InGameMenuAction::SetModalOpacity(val) => {
-                self.android_touch_controls.settings.modal_opacity = val.clamp(0.2, 1.0);
+            InGameMenuAction::SetKeyboardModalOpacity(val) => {
+                self.android_touch_controls.settings.keyboard_modal_opacity = val.clamp(0.10, 1.0);
+                save_deferred = true;
+            }
+            InGameMenuAction::SetMouseModalOpacity(val) => {
+                self.android_touch_controls.settings.mouse_modal_opacity = val.clamp(0.10, 1.0);
                 save_deferred = true;
             }
             InGameMenuAction::SetFloatingButtonsOpacity(val) => {
                 self.android_touch_controls
                     .settings
-                    .floating_buttons_opacity = val.clamp(0.2, 1.0);
+                    .floating_buttons_opacity = val.clamp(0.10, 1.0);
                 save_deferred = true;
             }
             InGameMenuAction::SetModalAutoClose(auto_close) => {
                 self.android_touch_controls.settings.modal_auto_close = auto_close;
                 save_now = true;
+            }
+            InGameMenuAction::SetModalHold(on) => {
+                if !on {
+                    let keys: Vec<KeyCode> =
+                        self.android_touch_held.latched_keys.drain().collect();
+                    for k in keys {
+                        self.physical_keys.remove(&k);
+                        let _ = self.debug_key(k, horizon_client::debug_keys::KeyAction::Release);
+                        self.android_set_toggle_key(k, false);
+                    }
+                    let btns: Vec<MouseButton> =
+                        self.android_touch_held.latched_mouse.drain().collect();
+                    for b in btns {
+                        let _ = self.play_mouse(b, false);
+                    }
+                }
+            }
+            InGameMenuAction::SetModalPin(on) => {
+                if on
+                    && matches!(
+                        self.android_touch_ui.custom_input_picker,
+                        horizon_client_render::android_touch::PickerStep::Keyboard { .. }
+                    )
+                {
+                    horizon_client_render::android_runtime::ime_hide();
+                    self.ime_allowed = false;
+                }
+            }
+            InGameMenuAction::SetCustomInputHeld(token, down) => {
+                self.android_set_custom_input_held(event_loop, &token, down);
             }
             InGameMenuAction::SetControlStyle(style) => {
                 self.android_release_pad_inputs();
@@ -979,6 +1297,8 @@ impl Game<'_> {
             InGameMenuAction::ToggleAutoJump => {
                 let s = &mut self.android_touch_controls.settings;
                 s.auto_jump = !s.auto_jump;
+                self.settings.auto_jump = s.auto_jump;
+                self.settings.save(&Game::options_path());
                 save_now = true;
             }
             InGameMenuAction::ToggleGameAnimations => {
@@ -1129,28 +1449,13 @@ impl Game<'_> {
             if mapping == "key.sneak" {
                 self.android_touch_held.modal_sneak = !self.android_touch_held.modal_sneak;
                 let down = self.android_touch_held.modal_sneak;
-                let _ = self.mapped_key(
-                    KeyCode::ShiftLeft,
-                    down,
-                    false,
-                    KeyCode::ShiftLeft,
-                    Source::Pad,
-                );
+                self.android_set_toggle_key(KeyCode::ShiftLeft, down);
                 return;
             }
             if mapping == "key.sprint" {
                 self.android_touch_held.modal_sprint = !self.android_touch_held.modal_sprint;
                 let down = self.android_touch_held.modal_sprint;
-                let _ = self.mapped_key(
-                    KeyCode::ControlLeft,
-                    down,
-                    false,
-                    KeyCode::ControlLeft,
-                    Source::Pad,
-                );
-                if !down && let Some(player) = &mut self.player {
-                    player.sprinting = false;
-                }
+                self.android_set_toggle_key(KeyCode::ControlLeft, down);
                 return;
             }
             horizon_client::keybinds::KeyBinds::default_of(mapping)
@@ -1182,12 +1487,63 @@ impl Game<'_> {
         }
     }
 
+    fn android_set_custom_input_held(
+        &mut self,
+        _event_loop: &dyn event_loop::EventLoopCtl,
+        token: &str,
+        down: bool,
+    ) {
+        let resolved = token
+            .strip_prefix("action:")
+            .map_or(token, |m| horizon_client::keybinds::KeyBinds::default_of(m));
+        if let Some(button) = horizon_client::keybinds::mouse_button(resolved) {
+            if down {
+                self.android_touch_held.latched_mouse.insert(button);
+            } else {
+                self.android_touch_held.latched_mouse.remove(&button);
+            }
+            if !self.pad_in_menu() && self.player.is_some() {
+                let _ = self.play_mouse(button, down);
+            }
+            return;
+        }
+        if let Some(key) = horizon_client::keybinds::key_code(resolved) {
+            if down {
+                self.android_touch_held.latched_keys.insert(key);
+                self.physical_keys.insert(key);
+                let _ = self.debug_key(key, horizon_client::debug_keys::KeyAction::Press);
+                if matches!(key, KeyCode::ShiftLeft | KeyCode::ShiftRight) {
+                    self.android_touch_held.modal_sneak = true;
+                } else if matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight) {
+                    self.android_touch_held.modal_sprint = true;
+                }
+                if !self.pad_in_menu() && self.player.is_some() {
+                    self.android_set_toggle_key(key, true);
+                }
+            } else {
+                self.android_touch_held.latched_keys.remove(&key);
+                self.physical_keys.remove(&key);
+                let _ = self.debug_key(key, horizon_client::debug_keys::KeyAction::Release);
+                if matches!(key, KeyCode::ShiftLeft | KeyCode::ShiftRight) {
+                    self.android_touch_held.modal_sneak = false;
+                } else if matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight) {
+                    self.android_touch_held.modal_sprint = false;
+                }
+                if !self.pad_in_menu() && self.player.is_some() {
+                    self.android_set_toggle_key(key, false);
+                }
+            }
+        }
+    }
+
     fn android_tap_key(
         &mut self,
         event_loop: &dyn event_loop::EventLoopCtl,
         key: KeyCode,
     ) {
-        let shift = self.has_shift_down();
+        let shift = self.has_shift_down()
+            || self.android_touch_held.latched_keys.contains(&KeyCode::ShiftLeft)
+            || self.android_touch_held.latched_keys.contains(&KeyCode::ShiftRight);
         if self.text_field_focused() {
             match key {
                 KeyCode::Backspace => {
@@ -1210,7 +1566,21 @@ impl Game<'_> {
                     self.chat_key_code(key, None);
                     return;
                 }
-                _ => {}
+                KeyCode::Tab if self.screen == Screen::Chat && self.title.is_none() => {
+                    self.chat_key_code(key, None);
+                    return;
+                }
+                KeyCode::Escape if self.screen == Screen::Chat && self.title.is_none() => {
+                    let _ = self.pad_back();
+                    return;
+                }
+                _ => {
+                    if let Some(ch) = keycode_to_char_simple(key, shift) {
+                        let s = ch.to_string();
+                        self.ime_commit(&s);
+                        return;
+                    }
+                }
             }
         }
         if self.title_input_active() {
@@ -1274,28 +1644,13 @@ impl Game<'_> {
             if matches!(key, KeyCode::ShiftLeft | KeyCode::ShiftRight) {
                 self.android_touch_held.modal_sneak = !self.android_touch_held.modal_sneak;
                 let down = self.android_touch_held.modal_sneak;
-                let _ = self.mapped_key(
-                    KeyCode::ShiftLeft,
-                    down,
-                    false,
-                    KeyCode::ShiftLeft,
-                    Source::Pad,
-                );
+                self.android_set_toggle_key(KeyCode::ShiftLeft, down);
                 return;
             }
             if matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight) {
                 self.android_touch_held.modal_sprint = !self.android_touch_held.modal_sprint;
                 let down = self.android_touch_held.modal_sprint;
-                let _ = self.mapped_key(
-                    KeyCode::ControlLeft,
-                    down,
-                    false,
-                    KeyCode::ControlLeft,
-                    Source::Pad,
-                );
-                if !down && let Some(player) = &mut self.player {
-                    player.sprinting = false;
-                }
+                self.android_set_toggle_key(KeyCode::ControlLeft, down);
                 return;
             }
             // Holdable movement/action keys get a timed 220ms hold so Minecraft's 20Hz tick sees them.
@@ -1320,17 +1675,87 @@ impl Game<'_> {
                 return;
             }
         }
+        // Route F1-F12 and F3+* debug/screenshot shortcuts (chunk borders F3+G, hitboxes F3+B, F2, F3, etc.)
         self.physical_keys.insert(key);
-        let _ = self.key_pressed(key, key);
-        self.physical_keys.remove(&key);
-        // Auto-open Android soft keyboard when Chat is opened from the K/M modal.
-        if self.screen == Screen::Chat && self.title.is_none() {
-            let initial = self
-                .focused_text_edit(None)
-                .map(|e| e.value)
-                .unwrap_or_default();
+        if self.screenshot_shortcut(key, false) {
+            self.physical_keys.remove(&key);
+            return;
+        }
+        let debug_handled = self.debug_key(key, horizon_client::debug_keys::KeyAction::Press);
+        let _ = self.debug_key(key, horizon_client::debug_keys::KeyAction::Release);
+        if !debug_handled {
+            let _ = self.key_pressed(key, key);
+        }
+        if !self.android_touch_held.latched_keys.contains(&key) {
+            self.physical_keys.remove(&key);
+        }
+        // Auto-open Android soft keyboard when Chat is opened from the K/M modal,
+        // EXCEPT when Pin mode is active on the K modal (type directly with K!).
+        let pin_k_open = self.android_touch_ui.modal_pin
+            && matches!(
+                self.android_touch_ui.custom_input_picker,
+                horizon_client_render::android_touch::PickerStep::Keyboard { .. }
+            );
+        if self.screen == Screen::Chat && self.title.is_none() && !pin_k_open {
+            let initial = self.android_focused_initial_text();
             horizon_client_render::android_runtime::ime_show(&initial);
             self.ime_allowed = true;
         }
     }
+}
+
+#[cfg(target_os = "android")]
+fn keycode_to_char_simple(key: KeyCode, shift: bool) -> Option<char> {
+    let ch = match key {
+        KeyCode::KeyA => 'a',
+        KeyCode::KeyB => 'b',
+        KeyCode::KeyC => 'c',
+        KeyCode::KeyD => 'd',
+        KeyCode::KeyE => 'e',
+        KeyCode::KeyF => 'f',
+        KeyCode::KeyG => 'g',
+        KeyCode::KeyH => 'h',
+        KeyCode::KeyI => 'i',
+        KeyCode::KeyJ => 'j',
+        KeyCode::KeyK => 'k',
+        KeyCode::KeyL => 'l',
+        KeyCode::KeyM => 'm',
+        KeyCode::KeyN => 'n',
+        KeyCode::KeyO => 'o',
+        KeyCode::KeyP => 'p',
+        KeyCode::KeyQ => 'q',
+        KeyCode::KeyR => 'r',
+        KeyCode::KeyS => 's',
+        KeyCode::KeyT => 't',
+        KeyCode::KeyU => 'u',
+        KeyCode::KeyV => 'v',
+        KeyCode::KeyW => 'w',
+        KeyCode::KeyX => 'x',
+        KeyCode::KeyY => 'y',
+        KeyCode::KeyZ => 'z',
+        KeyCode::Digit0 => return Some(if shift { ')' } else { '0' }),
+        KeyCode::Digit1 => return Some(if shift { '!' } else { '1' }),
+        KeyCode::Digit2 => return Some(if shift { '@' } else { '2' }),
+        KeyCode::Digit3 => return Some(if shift { '#' } else { '3' }),
+        KeyCode::Digit4 => return Some(if shift { '$' } else { '4' }),
+        KeyCode::Digit5 => return Some(if shift { '%' } else { '5' }),
+        KeyCode::Digit6 => return Some(if shift { '^' } else { '6' }),
+        KeyCode::Digit7 => return Some(if shift { '&' } else { '7' }),
+        KeyCode::Digit8 => return Some(if shift { '*' } else { '8' }),
+        KeyCode::Digit9 => return Some(if shift { '(' } else { '9' }),
+        KeyCode::Space => return Some(' '),
+        KeyCode::Minus => return Some(if shift { '_' } else { '-' }),
+        KeyCode::Equal => return Some(if shift { '+' } else { '=' }),
+        KeyCode::BracketLeft => return Some(if shift { '{' } else { '[' }),
+        KeyCode::BracketRight => return Some(if shift { '}' } else { ']' }),
+        KeyCode::Backslash => return Some(if shift { '|' } else { '\\' }),
+        KeyCode::Semicolon => return Some(if shift { ':' } else { ';' }),
+        KeyCode::Quote => return Some(if shift { '"' } else { '\'' }),
+        KeyCode::Comma => return Some(if shift { '<' } else { ',' }),
+        KeyCode::Period => return Some(if shift { '>' } else { '.' }),
+        KeyCode::Slash => return Some(if shift { '?' } else { '/' }),
+        KeyCode::Backquote => return Some(if shift { '~' } else { '`' }),
+        _ => return None,
+    };
+    Some(if shift { ch.to_ascii_uppercase() } else { ch })
 }

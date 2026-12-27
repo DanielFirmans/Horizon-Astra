@@ -585,6 +585,9 @@ impl ModsScreen {
     pub fn search_focused(&self) -> bool {
         self.search.focused
     }
+    pub fn search_value(&self) -> &str {
+        &self.search.value
+    }
     /// Typed text, when the search box has the focus.
     pub fn type_text(&mut self, m: &Measure, s: &str) {
         if self.search.focused && self.search.insert_text(m, s) {

@@ -155,6 +155,8 @@ impl OptionsUi {
                     ("horizon.pages.open.horizon_settings", Some(Page::Horizon)),
                     ("horizon.pages.open.mods", Some(Page::Mods)),
                     ("options.credits_and_attribution", Some(Page::Credits)),
+                    #[cfg(target_os = "android")]
+                    ("Diagnostics...", Some(Page::Diagnostics)),
                 ];
                 // horizon-extras: without it, vanilla's last row instead of Horizon Settings and
                 // Mods: Telemetry Data (greyed: nothing is sent) and Credits & Attribution.
@@ -237,6 +239,64 @@ impl OptionsUi {
                         row: 0,
                     });
                 }
+                out.push(done(h - 27.0));
+                top = 0.0;
+                bottom = 0.0;
+            }
+            Page::Diagnostics => {
+                out.push(Widget {
+                    x: 0.0,
+                    y: 12.0,
+                    w,
+                    h: 9.0,
+                    kind: WKind::Text {
+                        text: Text::literal("Diagnostics"),
+                        color: u32::MAX,
+                        centered: true,
+                    },
+                    list: false,
+                    row: 0,
+                });
+                let summary = crate::android_runtime::diagnostics_summary();
+                let mut ly = 34.0;
+                for line in summary.lines().take(12) {
+                    out.push(Widget {
+                        x: cx - 150.0,
+                        y: ly,
+                        w: 300.0,
+                        h: 10.0,
+                        kind: WKind::Text {
+                            text: Text::literal(line),
+                            color: 0xFFD0D0D0,
+                            centered: false,
+                        },
+                        list: false,
+                        row: 0,
+                    });
+                    ly += 11.0;
+                }
+                let by = (ly + 8.0).min(h - 86.0);
+                out.push(button(
+                    cx - 155.0,
+                    by,
+                    150.0,
+                    Text::literal("Export Diagnostics"),
+                    Act::DiagExport,
+                ));
+                out.push(button(
+                    cx + 5.0,
+                    by,
+                    150.0,
+                    Text::literal("Copy Summary"),
+                    Act::DiagCopy,
+                ));
+                out.push(button(
+                    cx - 105.0,
+                    by + 24.0,
+                    210.0,
+                    Text::literal("Open Reports Folder"),
+                    Act::DiagOpenReports,
+                ));
                 out.push(done(h - 27.0));
                 top = 0.0;
                 bottom = 0.0;

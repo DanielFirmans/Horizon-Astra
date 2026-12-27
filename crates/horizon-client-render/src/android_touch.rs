@@ -1239,6 +1239,9 @@ impl TouchControls {
         self.debug_requested = false;
         self.perspective_requested = false;
     }
+    pub fn take_custom_events(&mut self) -> Vec<(String, bool)> {
+        std::mem::take(&mut self.custom_events)
+    }
     /// A short world tap never holds a mouse button into the next tick.
     /// Its item-use intent is resolved against the current entity target.
     pub fn take_tap(&mut self) -> Option<bool> {

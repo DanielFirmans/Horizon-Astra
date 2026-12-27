@@ -47,6 +47,26 @@ impl Game<'_> {
 
     /// Allow the input method only while a text box has focus.
     pub(super) fn sync_ime(&mut self) {
+        #[cfg(target_os = "android")]
+        {
+            if self.android_touch_ui.modal_pin
+                && matches!(
+                    self.android_touch_ui.custom_input_picker,
+                    horizon_client_render::android_touch::PickerStep::Keyboard { .. }
+                )
+            {
+                if self.ime_allowed {
+                    horizon_client_render::android_runtime::ime_hide();
+                    self.ime_allowed = false;
+                }
+                return;
+            }
+            if self.android_touch_controls.editor.is_some()
+                || self.android_touch_ui.preset_dialog.is_some()
+            {
+                return;
+            }
+        }
         let want = self.text_field_focused();
         if want != self.ime_allowed {
             if let Some(window) = &self.window {
@@ -61,13 +81,7 @@ impl Game<'_> {
             }
             #[cfg(target_os = "android")]
             {
-                if want {
-                    let initial = self
-                        .focused_text_edit(None)
-                        .map(|e| e.value)
-                        .unwrap_or_default();
-                    horizon_client_render::android_runtime::ime_show(&initial);
-                } else {
+                if !want {
                     horizon_client_render::android_runtime::ime_hide();
                 }
             }

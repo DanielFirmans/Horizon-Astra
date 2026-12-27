@@ -28,8 +28,16 @@ pub struct TouchUi {
     pub floating_m_drag: Option<(u64, [f32; 2], bool)>,
     pub direct_input_modal: bool,
     pub confirm_launcher_open: bool,
-    pub modal_opacity_dragging: bool,
+    pub keyboard_modal_opacity_dragging: bool,
+    pub mouse_modal_opacity_dragging: bool,
     pub floating_buttons_opacity_dragging: bool,
+    /// When ON, tapping keys/buttons in K/M modals latches them down (multi-key combos & long press).
+    pub modal_hold: bool,
+    /// When ON, tapping outside K/M modals passes through to Minecraft without closing the modal,
+    /// and K suppresses the Android soft keyboard in Chat (unless Sys Key is tapped).
+    pub modal_pin: bool,
+    /// Tokens currently latched down via Hold mode in K/M modals.
+    pub latched_modal_tokens: std::collections::HashSet<String>,
     pub hub_tab: u8,
     pub hub_scroll: f32,
     pub hub_max_scroll: Cell<f32>,
@@ -108,8 +116,12 @@ impl Default for TouchUi {
             floating_m_drag: None,
             direct_input_modal: false,
             confirm_launcher_open: false,
-            modal_opacity_dragging: false,
+            keyboard_modal_opacity_dragging: false,
+            mouse_modal_opacity_dragging: false,
             floating_buttons_opacity_dragging: false,
+            modal_hold: false,
+            modal_pin: false,
+            latched_modal_tokens: std::collections::HashSet::new(),
             hub_tab: 0,
             hub_scroll: 0.0,
             hub_max_scroll: Cell::new(0.0),
@@ -206,12 +218,20 @@ pub enum InGameMenuAction {
     SendCustomInput(String),
     /// Return to the Android launcher (after confirmation dialog).
     ReturnToLauncher,
-    /// Set opacity (0.2..=1.0) for Keyboard (K) and Mouse (M) modals.
-    SetModalOpacity(f32),
-    /// Set opacity (0.2..=1.0) for floating K, M, and ... buttons.
+    /// Set opacity (0.10..=1.0) for Keyboard (K) modal.
+    SetKeyboardModalOpacity(f32),
+    /// Set opacity (0.10..=1.0) for Mouse (M) modal.
+    SetMouseModalOpacity(f32),
+    /// Set opacity (0.10..=1.0) for floating K, M, and ... buttons.
     SetFloatingButtonsOpacity(f32),
     /// Set whether K/M modals close automatically after tapping a key or mouse action.
     SetModalAutoClose(bool),
+    /// Latch/unlatch Hold mode (false releases all latched keys/mouse buttons).
+    SetModalHold(bool),
+    /// Toggle Pin mode on K/M modals (pass-through outside modal + suppress phone IME in Chat).
+    SetModalPin(bool),
+    /// Hold or release a custom keyboard/mouse/action token (used when Hold mode is active).
+    SetCustomInputHeld(String, bool),
 }
 
 fn key_code_to_char(code: KeyCode) -> Option<char> {
@@ -1209,21 +1229,28 @@ fn draw_input_picker_modal(
     mcpe_exclusive: bool,
     modal_opacity: f32,
     active_token: Option<&str>,
+    modal_hold: bool,
+    modal_pin: bool,
+    latched_tokens: Option<&std::collections::HashSet<String>>,
 ) {
     use crate::android_touch::PickerStep;
     use crate::android_ui_theme::{Face, color};
     let theme = crate::android_ui_theme::active_theme();
-    let ma = modal_opacity.clamp(0.2, 1.0);
+    let ma = modal_opacity.clamp(0.10, 1.0);
     let bg_card = color::with_alpha(theme.bg_solid, ma);
     let bg_hi = color::with_alpha(theme.surface, ma);
     let border_c = color::with_alpha(theme.border, ma);
     let accent = color::with_alpha(theme.accent, ma);
+    let accent_hi = color::with_alpha(rgba(255, 255, 255, 235), ma);
     let accent_soft = color::with_alpha(theme.surface_selected, ma);
     let text_c = color::with_alpha(theme.text_primary, ma.max(0.55));
     let muted_c = color::with_alpha(theme.text_muted, ma.max(0.45));
     let danger_c = color::with_alpha(theme.danger, ma);
+    let accent_fg = theme.accent_text;
 
-    ui.fill(0.0, 0.0, w, h, rgba(4, 5, 10, (195.0 * ma).round() as u8));
+    if !modal_pin {
+        ui.fill(0.0, 0.0, w, h, rgba(4, 5, 10, (185.0 * ma).round() as u8));
+    }
     match step {
         PickerStep::AskInputType { event_slot } => {
             let dw = (w - 36.0).clamp(280.0, 456.0);
@@ -1334,32 +1361,46 @@ fn draw_input_picker_modal(
             let dh = (h - 20.0).clamp(235.0, 340.0);
             let dx = (w - dw) * 0.5;
             let dy = (h - dh) * 0.5;
-            ui.rounded(dx + 2.0, dy + 5.0, dw, dh, 8.0, rgba(0, 0, 0, 175));
-            ui.rounded(dx, dy, dw, dh, 8.0, bg_card);
-            ui.stroke_rounded(dx, dy, dw, dh, 8.0, 2.0, accent);
+            ui.rounded(dx + 2.0, dy + 4.0, dw, dh, 10.0, rgba(0, 0, 0, (140.0 * ma).round() as u8));
+            ui.rounded(dx, dy, dw, dh, 10.0, bg_card);
+            ui.stroke_rounded(dx, dy, dw, dh, 10.0, if modal_pin { 2.4 } else { 1.8 }, if modal_pin { accent_hi } else { accent });
+            // Subtle themed header strip & bottom divider for a cohesive look.
+            ui.rounded(dx + 1.0, dy + 1.0, dw - 2.0, 36.0, 9.0, color::with_alpha(theme.surface_selected, (ma * 0.55).clamp(0.08, 0.55)));
+            ui.fill(dx + 10.0, dy + 37.0, dw - 20.0, 1.0, border_c);
             let title_str = if for_custom_send {
-                "Send Custom Input — Full PC Keyboard (Tap or Swipe)".to_owned()
+                "PC Keyboard".to_owned()
             } else if mcpe_exclusive {
-                "MCPE Exclusive Keyboard Binding (Clears Mouse)".to_owned()
+                "MCPE Key Bind".to_owned()
             } else {
-                format!(
-                    "Event Slot #{} — Full PC Keyboard (Tap or Swipe)",
-                    event_slot + 1
-                )
+                format!("Slot #{} Key", event_slot + 1)
+            };
+            let title_max = if for_custom_send {
+                (dw - 376.0).max(56.0)
+            } else {
+                (dw - 290.0).max(80.0)
             };
             ui.text_clipped(
                 Face::SemiBold,
                 12.5,
                 dx + 14.0,
                 dy + 11.0,
-                (dw - 290.0).max(80.0),
+                title_max,
                 text_c,
                 &title_str,
             );
-            let b_ime = [dx + dw - 266.0, dy + 8.0, 64.0, 26.0];
-            let b_left = [dx + dw - 196.0, dy + 8.0, 56.0, 26.0];
-            let b_right = [dx + dw - 134.0, dy + 8.0, 56.0, 26.0];
-            let b_back = [dx + dw - 72.0, dy + 8.0, 58.0, 26.0];
+            if for_custom_send {
+                let b_pin = [dx + dw - 358.0, dy + 7.0, 42.0, 24.0];
+                let b_hold = [dx + dw - 310.0, dy + 7.0, 46.0, 24.0];
+                for (r, lbl, on) in [(b_pin, "Pin", modal_pin), (b_hold, "Hold", modal_hold)] {
+                    ui.rounded(r[0], r[1], r[2], r[3], 6.0, if on { accent } else { bg_hi });
+                    ui.stroke_rounded(r[0], r[1], r[2], r[3], 6.0, if on { 2.0 } else { 1.4 }, if on { accent_hi } else { border_c });
+                    ui.centered_fit(Face::SemiBold, 10.0, r, if on { accent_fg } else { text_c }, lbl);
+                }
+            }
+            let b_ime = [dx + dw - 258.0, dy + 7.0, 58.0, 24.0];
+            let b_left = [dx + dw - 194.0, dy + 7.0, 56.0, 24.0];
+            let b_right = [dx + dw - 132.0, dy + 7.0, 56.0, 24.0];
+            let b_back = [dx + dw - 70.0, dy + 7.0, 56.0, 24.0];
             for (r, lbl) in [
                 (b_ime, "Sys Key"),
                 (b_left, "◀ Left"),
@@ -1367,12 +1408,12 @@ fn draw_input_picker_modal(
                 (b_back, "Back"),
             ] {
                 ui.rounded(r[0], r[1], r[2], r[3], 6.0, bg_hi);
-                ui.stroke_rounded(r[0], r[1], r[2], r[3], 6.0, 2.0, border_c);
-                ui.centered_fit(Face::SemiBold, 10.2, r, text_c, lbl);
+                ui.stroke_rounded(r[0], r[1], r[2], r[3], 6.0, 1.4, border_c);
+                ui.centered_fit(Face::SemiBold, 10.0, r, text_c, lbl);
             }
 
-            let kb_top = dy + 40.0;
-            let kb_h = dh - 56.0;
+            let kb_top = dy + 42.0;
+            let kb_h = dh - 58.0;
             let row_h = ((kb_h - 25.0) / 6.0).clamp(24.0, 38.0);
             let key_unit = 38.0;
             let gap = 4.0;
@@ -1383,35 +1424,39 @@ fn draw_input_picker_modal(
                 for (lbl, tok, width_mult) in *row {
                     let kw = key_unit * (*width_mult) + (*width_mult - 1.0).max(0.0) * gap;
                     if kx + kw >= dx + 8.0 && kx <= dx + dw - 8.0 {
-                        let is_active = active_token == Some(*tok);
+                        let is_latched = latched_tokens.is_some_and(|s| s.contains(*tok));
+                        let is_active = active_token == Some(*tok) || is_latched;
+                        let is_mod = matches!(
+                            *tok,
+                            "key.keyboard.left.shift"
+                                | "key.keyboard.right.shift"
+                                | "key.keyboard.left.control"
+                                | "key.keyboard.right.control"
+                                | "key.keyboard.left.alt"
+                                | "key.keyboard.right.alt"
+                                | "key.keyboard.caps.lock"
+                                | "key.keyboard.tab"
+                                | "key.keyboard.enter"
+                                | "key.keyboard.backspace"
+                                | "key.keyboard.escape"
+                        );
                         let fill = if is_active {
-                            color::with_alpha(theme.accent, ma)
+                            accent
+                        } else if is_mod {
+                            accent_soft
                         } else {
                             bg_hi
                         };
                         let stroke = if is_active {
-                            color::with_alpha(rgba(255, 255, 255, 235), ma)
+                            accent_hi
+                        } else if is_mod {
+                            color::with_alpha(theme.accent, (ma * 0.55).clamp(0.10, 0.70))
                         } else {
                             border_c
                         };
-                        let label_c = if is_active {
-                            let r = (theme.accent & 0xff) as f32 / 255.0;
-                            let g = ((theme.accent >> 8) & 0xff) as f32 / 255.0;
-                            let b = ((theme.accent >> 16) & 0xff) as f32 / 255.0;
-                            if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.48 {
-                                rgba(10, 22, 16, 255)
-                            } else {
-                                rgba(255, 255, 255, 255)
-                            }
-                        } else {
-                            text_c
-                        };
+                        let label_c = if is_active { accent_fg } else { text_c };
                         ui.rounded(kx, ry, kw, row_h, 6.0, fill);
-                        if is_active {
-                            ui.stroke_rounded(kx, ry, kw, row_h, 6.0, 2.2, stroke);
-                        } else {
-                            ui.border(kx, ry, kw, row_h, 6.0, stroke);
-                        }
+                        ui.stroke_rounded(kx, ry, kw, row_h, 6.0, if is_active { 2.0 } else { 1.2 }, stroke);
                         ui.centered_fit(
                             Face::SemiBold,
                             10.0,
@@ -1430,45 +1475,55 @@ fn draw_input_picker_modal(
             let thumb_w = (track_w * (track_w / 880.0)).clamp(48.0, track_w);
             let thumb_x =
                 dx + 14.0 + (track_w - thumb_w) * (kb_scroll_x / max_kb_scroll).clamp(0.0, 1.0);
-            ui.rounded(dx + 14.0, dy + dh - 12.0, track_w, 5.0, 2.5, border_c);
-            ui.rounded(thumb_x, dy + dh - 12.0, thumb_w, 5.0, 2.5, accent);
+            ui.rounded(dx + 14.0, dy + dh - 11.0, track_w, 5.0, 2.5, border_c);
+            ui.rounded(thumb_x, dy + dh - 11.0, thumb_w, 5.0, 2.5, accent);
         }
         PickerStep::MouseAndActions { event_slot } => {
             let dw = (w - 24.0).clamp(290.0, 560.0);
             let dh = (h - 20.0).clamp(235.0, 355.0);
             let dx = (w - dw) * 0.5;
             let dy = (h - dh) * 0.5;
-            ui.rounded(dx, dy, dw, dh, 8.0, bg_card);
-            ui.stroke_rounded(dx, dy, dw, dh, 8.0, 2.0, accent);
+            ui.rounded(dx + 2.0, dy + 4.0, dw, dh, 10.0, rgba(0, 0, 0, (140.0 * ma).round() as u8));
+            ui.rounded(dx, dy, dw, dh, 10.0, bg_card);
+            ui.stroke_rounded(dx, dy, dw, dh, 10.0, if modal_pin { 2.4 } else { 1.8 }, if modal_pin { accent_hi } else { accent });
+            ui.rounded(dx + 1.0, dy + 1.0, dw - 2.0, 36.0, 9.0, color::with_alpha(theme.surface_selected, (ma * 0.55).clamp(0.08, 0.55)));
+            ui.fill(dx + 10.0, dy + 37.0, dw - 20.0, 1.0, border_c);
             let title_str = if for_custom_send {
-                "Send Custom Input — Mouse Buttons, Wheel & Actions".to_owned()
+                "Mouse & Actions".to_owned()
             } else if mcpe_exclusive {
-                "MCPE Exclusive Mouse/Action Binding (Clears Keyboard Binding)".to_owned()
+                "MCPE Mouse/Action Bind".to_owned()
             } else {
-                format!(
-                    "Event Slot #{} — Mouse Buttons, Wheel, Look & Actions",
-                    event_slot + 1
-                )
+                format!("Slot #{} Mouse & Actions", event_slot + 1)
             };
-            ui.text(
+            ui.text_clipped(
                 Face::SemiBold,
-                13.0,
+                12.5,
                 dx + 14.0,
                 dy + 11.0,
+                (dw - 192.0).max(80.0),
                 text_c,
                 &title_str,
             );
-            let b_back = [dx + dw - 72.0, dy + 8.0, 58.0, 26.0];
+            if for_custom_send {
+                let b_pin = [dx + dw - 172.0, dy + 7.0, 44.0, 24.0];
+                let b_hold = [dx + dw - 122.0, dy + 7.0, 48.0, 24.0];
+                for (r, lbl, on) in [(b_pin, "Pin", modal_pin), (b_hold, "Hold", modal_hold)] {
+                    ui.rounded(r[0], r[1], r[2], r[3], 6.0, if on { accent } else { bg_hi });
+                    ui.stroke_rounded(r[0], r[1], r[2], r[3], 6.0, if on { 2.0 } else { 1.4 }, if on { accent_hi } else { border_c });
+                    ui.centered_fit(Face::SemiBold, 10.0, r, if on { accent_fg } else { text_c }, lbl);
+                }
+            }
+            let b_back = [dx + dw - 68.0, dy + 7.0, 54.0, 24.0];
             ui.rounded(b_back[0], b_back[1], b_back[2], b_back[3], 6.0, bg_hi);
-            ui.stroke_rounded(b_back[0], b_back[1], b_back[2], b_back[3], 6.0, 2.0, border_c);
-            ui.centered_fit(Face::SemiBold, 10.2, b_back, text_c, "Back");
+            ui.stroke_rounded(b_back[0], b_back[1], b_back[2], b_back[3], 6.0, 1.4, border_c);
+            ui.centered_fit(Face::SemiBold, 10.0, b_back, text_c, "Back");
 
             let cols = 3usize;
             let rows = MOUSE_AND_ACTION_ITEMS.len().div_ceil(cols).max(1);
             let gx = dx + 12.0;
-            let gy = dy + 40.0;
+            let gy = dy + 42.0;
             let gw = dw - 24.0;
-            let gh = dh - 50.0;
+            let gh = dh - 52.0;
             let cw = (gw - (cols as f32 - 1.0) * 6.0) / cols as f32;
             let ch = ((gh - (rows as f32 - 1.0) * 4.0) / rows as f32).clamp(21.0, 32.0);
             for (i, (lbl, tok)) in MOUSE_AND_ACTION_ITEMS.iter().enumerate() {
@@ -1477,40 +1532,34 @@ fn draw_input_picker_modal(
                 let cx = gx + col as f32 * (cw + 6.0);
                 let cy = gy + row as f32 * (ch + 4.0);
                 let is_mouse = tok.starts_with("key.mouse.") || tok.starts_with("mouse.");
-                let is_active = active_token == Some(*tok);
+                let is_latched = latched_tokens.is_some_and(|s| s.contains(*tok));
+                let is_active = active_token == Some(*tok) || is_latched;
                 let fill = if is_active {
-                    color::with_alpha(theme.accent, ma)
+                    accent
                 } else if is_mouse {
                     accent_soft
                 } else {
                     bg_hi
                 };
                 let stroke = if is_active {
-                    color::with_alpha(rgba(255, 255, 255, 235), ma)
+                    accent_hi
                 } else if is_mouse {
                     accent
                 } else {
                     border_c
                 };
                 let label_c = if is_active {
-                    let r = (theme.accent & 0xff) as f32 / 255.0;
-                    let g = ((theme.accent >> 8) & 0xff) as f32 / 255.0;
-                    let b = ((theme.accent >> 16) & 0xff) as f32 / 255.0;
-                    if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.48 {
-                        rgba(10, 22, 16, 255)
-                    } else {
-                        rgba(255, 255, 255, 255)
-                    }
+                    accent_fg
                 } else if is_mouse {
-                    accent
+                    accent_hi
                 } else {
                     text_c
                 };
                 ui.rounded(cx, cy, cw, ch, 7.0, fill);
-                ui.stroke_rounded(cx, cy, cw, ch, 6.0, if is_active { 2.2 } else { 2.0 }, stroke);
+                ui.stroke_rounded(cx, cy, cw, ch, 7.0, if is_active { 2.0 } else { 1.3 }, stroke);
                 ui.centered_fit(
                     Face::Medium,
-                    10.2,
+                    10.0,
                     [cx + 3.0, cy, cw - 6.0, ch],
                     label_c,
                     lbl,
@@ -1788,7 +1837,7 @@ fn floating_button_rects(
 }
 
 /// Draws the authentic Minecraft/MCPE 3D stone-bevel floating button (`K`, `M`, or `...`).
-fn draw_mcpe_bevel_button(
+pub(crate) fn draw_mcpe_bevel_button(
     ui: &mut crate::android_ui_theme::Ui<'_>,
     r: [f32; 4],
     alpha: f32,
@@ -2057,7 +2106,8 @@ impl TouchUi {
                                 self.mouse_speed_dragging = false;
                                 self.gyro_sensitivity_dragging = false;
                                 self.button_scale_dragging = false;
-                                self.modal_opacity_dragging = false;
+                                self.keyboard_modal_opacity_dragging = false;
+                                self.mouse_modal_opacity_dragging = false;
                                 self.floating_buttons_opacity_dragging = false;
                                 self.hub_scroll_drag = None;
                             }
@@ -2109,19 +2159,19 @@ impl TouchUi {
         let (dw, dh, dx, dy, side_w, cx, cw, body_top, body_h) = hub_metrics(w, h);
         let content_pane = [cx - 4.0, body_top, cw + 8.0, body_h];
 
-        // Handle ongoing Modal Opacity slider drag on Tab 0
-        if self.modal_opacity_dragging {
+        // Handle ongoing Keyboard Modal Opacity slider drag on Tab 3 (Buttons)
+        if self.keyboard_modal_opacity_dragging {
             match phase {
                 TouchPhase::Moved => {
                     let sl_x = cx + 14.0;
                     let sl_w = (cw - 28.0).max(40.0);
                     let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
-                    let val = (0.20 + t * 0.80).clamp(0.20, 1.00);
-                    settings.modal_opacity = val;
-                    return Some(InGameMenuAction::SetModalOpacity(val));
+                    let val = (0.10 + t * 0.90).clamp(0.10, 1.00);
+                    settings.keyboard_modal_opacity = val;
+                    return Some(InGameMenuAction::SetKeyboardModalOpacity(val));
                 }
                 TouchPhase::Ended | TouchPhase::Cancelled => {
-                    self.modal_opacity_dragging = false;
+                    self.keyboard_modal_opacity_dragging = false;
                     let _ = settings.save();
                     return Some(InGameMenuAction::Close);
                 }
@@ -2129,14 +2179,34 @@ impl TouchUi {
             }
         }
 
-        // Handle ongoing Floating Buttons Opacity slider drag on Tab 0
+        // Handle ongoing Mouse Modal Opacity slider drag on Tab 3 (Buttons)
+        if self.mouse_modal_opacity_dragging {
+            match phase {
+                TouchPhase::Moved => {
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    let val = (0.10 + t * 0.90).clamp(0.10, 1.00);
+                    settings.mouse_modal_opacity = val;
+                    return Some(InGameMenuAction::SetMouseModalOpacity(val));
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    self.mouse_modal_opacity_dragging = false;
+                    let _ = settings.save();
+                    return Some(InGameMenuAction::Close);
+                }
+                _ => {}
+            }
+        }
+
+        // Handle ongoing Floating Buttons Opacity slider drag on Tab 3 (Buttons)
         if self.floating_buttons_opacity_dragging {
             match phase {
                 TouchPhase::Moved => {
                     let sl_x = cx + 14.0;
                     let sl_w = (cw - 28.0).max(40.0);
                     let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
-                    let val = (0.20 + t * 0.80).clamp(0.20, 1.00);
+                    let val = (0.10 + t * 0.90).clamp(0.10, 1.00);
                     settings.floating_buttons_opacity = val;
                     return Some(InGameMenuAction::SetFloatingButtonsOpacity(val));
                 }
@@ -2282,8 +2352,8 @@ impl TouchUi {
                                 let mdh = (h - 20.0).clamp(235.0, 340.0);
                                 let mdx = (w - mdw) * 0.5;
                                 let mdy = (h - mdh) * 0.5;
-                                let kb_top = mdy + 40.0;
-                                let kb_h = mdh - 56.0;
+                                let kb_top = mdy + 42.0;
+                                let kb_h = mdh - 58.0;
                                 let row_h = ((kb_h - 25.0) / 6.0).clamp(24.0, 38.0);
                                 let key_unit = 38.0;
                                 let gap = 4.0;
@@ -2299,7 +2369,20 @@ impl TouchUi {
                                         {
                                             self.active_modal_key =
                                                 Some(((*tok).to_owned(), Instant::now()));
-                                            if settings.modal_auto_close {
+                                            if self.modal_hold {
+                                                let now_down = if self.latched_modal_tokens.contains(*tok) {
+                                                    self.latched_modal_tokens.remove(*tok);
+                                                    false
+                                                } else {
+                                                    self.latched_modal_tokens.insert((*tok).to_owned());
+                                                    true
+                                                };
+                                                return Some(InGameMenuAction::SetCustomInputHeld(
+                                                    (*tok).to_owned(),
+                                                    now_down,
+                                                ));
+                                            }
+                                            if settings.modal_auto_close && !self.modal_pin {
                                                 self.custom_input_picker = PickerStep::None;
                                                 self.direct_input_modal = false;
                                                 self.floating_menu = false;
@@ -2324,6 +2407,24 @@ impl TouchUi {
                 }
             }
             if phase != TouchPhase::Started {
+                if self.modal_pin {
+                    let in_box = match self.custom_input_picker {
+                        PickerStep::Keyboard { .. } => {
+                            let mdw = (w - 20.0).clamp(300.0, 620.0);
+                            let mdh = (h - 20.0).clamp(235.0, 340.0);
+                            inside([(w - mdw) * 0.5, (h - mdh) * 0.5, mdw, mdh])
+                        }
+                        PickerStep::MouseAndActions { .. } => {
+                            let mdw = (w - 24.0).clamp(290.0, 560.0);
+                            let mdh = (h - 20.0).clamp(235.0, 355.0);
+                            inside([(w - mdw) * 0.5, (h - mdh) * 0.5, mdw, mdh])
+                        }
+                        _ => true,
+                    };
+                    if !in_box {
+                        return None;
+                    }
+                }
                 return Some(InGameMenuAction::Close);
             }
             match self.custom_input_picker {
@@ -2357,23 +2458,45 @@ impl TouchUi {
                     let mdh = (h - 20.0).clamp(235.0, 340.0);
                     let mdx = (w - mdw) * 0.5;
                     let mdy = (h - mdh) * 0.5;
+                    if !inside([mdx, mdy, mdw, mdh]) {
+                        if self.modal_pin {
+                            return None;
+                        }
+                        self.held_modal_key = None;
+                        if self.direct_input_modal {
+                            self.custom_input_picker = PickerStep::None;
+                            self.direct_input_modal = false;
+                        } else {
+                            self.custom_input_picker = PickerStep::AskInputType { event_slot };
+                        }
+                        return Some(InGameMenuAction::Close);
+                    }
                     let max_kb_scroll = (880.0 - (mdw - 28.0)).max(0.0);
-                    if inside([mdx + mdw - 266.0, mdy + 8.0, 64.0, 26.0]) {
+                    if inside([mdx + mdw - 358.0, mdy + 7.0, 42.0, 24.0]) {
+                        self.modal_pin = !self.modal_pin;
+                        return Some(InGameMenuAction::SetModalPin(self.modal_pin));
+                    }
+                    if inside([mdx + mdw - 310.0, mdy + 7.0, 46.0, 24.0]) {
+                        self.modal_hold = !self.modal_hold;
+                        if !self.modal_hold {
+                            self.latched_modal_tokens.clear();
+                        }
+                        return Some(InGameMenuAction::SetModalHold(self.modal_hold));
+                    }
+                    if inside([mdx + mdw - 258.0, mdy + 7.0, 58.0, 24.0]) {
                         return Some(InGameMenuAction::OpenKeyboard);
                     }
-                    if inside([mdx + mdw - 196.0, mdy + 8.0, 56.0, 26.0]) {
+                    if inside([mdx + mdw - 194.0, mdy + 7.0, 56.0, 24.0]) {
                         self.custom_kb_scroll_x =
                             (self.custom_kb_scroll_x - 140.0).clamp(0.0, max_kb_scroll);
                         return Some(InGameMenuAction::Close);
                     }
-                    if inside([mdx + mdw - 134.0, mdy + 8.0, 56.0, 26.0]) {
+                    if inside([mdx + mdw - 132.0, mdy + 7.0, 56.0, 24.0]) {
                         self.custom_kb_scroll_x =
                             (self.custom_kb_scroll_x + 140.0).clamp(0.0, max_kb_scroll);
                         return Some(InGameMenuAction::Close);
                     }
-                    if inside([mdx + mdw - 72.0, mdy + 8.0, 58.0, 26.0])
-                        || !inside([mdx, mdy, mdw, mdh])
-                    {
+                    if inside([mdx + mdw - 70.0, mdy + 7.0, 56.0, 24.0]) {
                         self.held_modal_key = None;
                         if self.direct_input_modal {
                             self.custom_input_picker = PickerStep::None;
@@ -2384,8 +2507,8 @@ impl TouchUi {
                         return Some(InGameMenuAction::Close);
                     }
                     // Highlight the touched key immediately while finger is down.
-                    let kb_top = mdy + 40.0;
-                    let kb_h = mdh - 56.0;
+                    let kb_top = mdy + 42.0;
+                    let kb_h = mdh - 58.0;
                     let row_h = ((kb_h - 25.0) / 6.0).clamp(24.0, 38.0);
                     let key_unit = 38.0;
                     let gap = 4.0;
@@ -2414,9 +2537,31 @@ impl TouchUi {
                     let mdh = (h - 20.0).clamp(235.0, 355.0);
                     let mdx = (w - mdw) * 0.5;
                     let mdy = (h - mdh) * 0.5;
-                    if inside([mdx + mdw - 72.0, mdy + 8.0, 58.0, 26.0])
-                        || !inside([mdx, mdy, mdw, mdh])
-                    {
+                    if !inside([mdx, mdy, mdw, mdh]) {
+                        if self.modal_pin {
+                            return None;
+                        }
+                        self.held_modal_key = None;
+                        if self.direct_input_modal {
+                            self.custom_input_picker = PickerStep::None;
+                            self.direct_input_modal = false;
+                        } else {
+                            self.custom_input_picker = PickerStep::AskInputType { event_slot };
+                        }
+                        return Some(InGameMenuAction::Close);
+                    }
+                    if inside([mdx + mdw - 172.0, mdy + 7.0, 44.0, 24.0]) {
+                        self.modal_pin = !self.modal_pin;
+                        return Some(InGameMenuAction::SetModalPin(self.modal_pin));
+                    }
+                    if inside([mdx + mdw - 122.0, mdy + 7.0, 48.0, 24.0]) {
+                        self.modal_hold = !self.modal_hold;
+                        if !self.modal_hold {
+                            self.latched_modal_tokens.clear();
+                        }
+                        return Some(InGameMenuAction::SetModalHold(self.modal_hold));
+                    }
+                    if inside([mdx + mdw - 68.0, mdy + 7.0, 54.0, 24.0]) {
                         self.held_modal_key = None;
                         if self.direct_input_modal {
                             self.custom_input_picker = PickerStep::None;
@@ -2429,9 +2574,9 @@ impl TouchUi {
                     let cols = 3usize;
                     let rows = MOUSE_AND_ACTION_ITEMS.len().div_ceil(cols).max(1);
                     let gx = mdx + 12.0;
-                    let gy = mdy + 40.0;
+                    let gy = mdy + 42.0;
                     let gw = mdw - 24.0;
-                    let gh = mdh - 50.0;
+                    let gh = mdh - 52.0;
                     let mcw = (gw - (cols as f32 - 1.0) * 6.0) / cols as f32;
                     let mch = ((gh - (rows as f32 - 1.0) * 4.0) / rows as f32).clamp(21.0, 32.0);
                     for (i, (_lbl, tok)) in MOUSE_AND_ACTION_ITEMS.iter().enumerate() {
@@ -2440,9 +2585,31 @@ impl TouchUi {
                         let icx = gx + col as f32 * (mcw + 6.0);
                         let icy = gy + row as f32 * (mch + 4.0);
                         if inside([icx, icy, mcw, mch]) {
+                            let is_instant = matches!(
+                                *tok,
+                                "mouse.virtual.toggle"
+                                    | "mouse.scroll.up"
+                                    | "key.mouse.scroll_up"
+                                    | "mouse.scroll.down"
+                                    | "key.mouse.scroll_down"
+                                    | "mouse.look"
+                            );
                             self.active_modal_key =
                                 Some(((*tok).to_owned(), Instant::now()));
-                            if settings.modal_auto_close {
+                            if self.modal_hold && !is_instant {
+                                let now_down = if self.latched_modal_tokens.contains(*tok) {
+                                    self.latched_modal_tokens.remove(*tok);
+                                    false
+                                } else {
+                                    self.latched_modal_tokens.insert((*tok).to_owned());
+                                    true
+                                };
+                                return Some(InGameMenuAction::SetCustomInputHeld(
+                                    (*tok).to_owned(),
+                                    now_down,
+                                ));
+                            }
+                            if settings.modal_auto_close && !self.modal_pin {
                                 self.custom_input_picker = PickerStep::None;
                                 self.direct_input_modal = false;
                                 self.floating_menu = false;
@@ -2750,26 +2917,6 @@ impl TouchUi {
                     let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
                     return Some(InGameMenuAction::SetVirtualMouseSpeed(0.25 + t * 2.75));
                 }
-                let modal_op_y = body_y + 464.0;
-                if inside([cx, modal_op_y, cw, 50.0]) {
-                    self.modal_opacity_dragging = true;
-                    let sl_x = cx + 14.0;
-                    let sl_w = (cw - 28.0).max(40.0);
-                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
-                    let val = (0.20 + t * 0.80).clamp(0.20, 1.00);
-                    settings.modal_opacity = val;
-                    return Some(InGameMenuAction::SetModalOpacity(val));
-                }
-                let btns_op_y = body_y + 520.0;
-                if inside([cx, btns_op_y, cw, 50.0]) {
-                    self.floating_buttons_opacity_dragging = true;
-                    let sl_x = cx + 14.0;
-                    let sl_w = (cw - 28.0).max(40.0);
-                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
-                    let val = (0.20 + t * 0.80).clamp(0.20, 1.00);
-                    settings.floating_buttons_opacity = val;
-                    return Some(InGameMenuAction::SetFloatingButtonsOpacity(val));
-                }
             }
 
             // Check if touch started on the Sensitivity slider card in Tab 1 (Controls)
@@ -2816,7 +2963,7 @@ impl TouchUi {
                 }
             }
 
-            // Check if touch started on the Global Button Scale slider track in Tab 3 (Buttons)
+            // Check if touch started on sliders in Tab 3 (Buttons)
             if self.hub_tab == 3 && inside(content_pane) {
                 let body_y = body_top - self.hub_scroll;
                 let scale_card_y = body_y + 18.0;
@@ -2826,6 +2973,36 @@ impl TouchUi {
                     let sl_w = (cw - 28.0).max(40.0);
                     let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
                     return Some(InGameMenuAction::SetButtonScale(0.50 + t * 1.50));
+                }
+                let kb_op_y = body_y + 258.0;
+                if inside([cx, kb_op_y, cw, 50.0]) {
+                    self.keyboard_modal_opacity_dragging = true;
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    let val = (0.10 + t * 0.90).clamp(0.10, 1.00);
+                    settings.keyboard_modal_opacity = val;
+                    return Some(InGameMenuAction::SetKeyboardModalOpacity(val));
+                }
+                let ms_op_y = body_y + 314.0;
+                if inside([cx, ms_op_y, cw, 50.0]) {
+                    self.mouse_modal_opacity_dragging = true;
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    let val = (0.10 + t * 0.90).clamp(0.10, 1.00);
+                    settings.mouse_modal_opacity = val;
+                    return Some(InGameMenuAction::SetMouseModalOpacity(val));
+                }
+                let btns_op_y = body_y + 370.0;
+                if inside([cx, btns_op_y, cw, 50.0]) {
+                    self.floating_buttons_opacity_dragging = true;
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    let val = (0.10 + t * 0.90).clamp(0.10, 1.00);
+                    settings.floating_buttons_opacity = val;
+                    return Some(InGameMenuAction::SetFloatingButtonsOpacity(val));
                 }
             }
 
@@ -2906,18 +3083,6 @@ impl TouchUi {
                 let anim_y = body_y + 392.0;
                 if inside([cx, anim_y, cw, 46.0]) {
                     return Some(InGameMenuAction::ToggleGameAnimations);
-                }
-                let close_mode_y = body_y + 576.0;
-                let half_w = (cw - 10.0) * 0.5;
-                if inside([cx, close_mode_y, half_w, 42.0]) {
-                    settings.modal_auto_close = false;
-                    let _ = settings.save();
-                    return Some(InGameMenuAction::SetModalAutoClose(false));
-                }
-                if inside([cx + half_w + 10.0, close_mode_y, half_w, 42.0]) {
-                    settings.modal_auto_close = true;
-                    let _ = settings.save();
-                    return Some(InGameMenuAction::SetModalAutoClose(true));
                 }
             }
             1 => {
@@ -3033,6 +3198,48 @@ impl TouchUi {
                 if inside([cx, body_y + 18.0 + step * 3.0, cw, row_h]) {
                     return Some(InGameMenuAction::ToggleInventoryControls);
                 }
+                let kb_op_y = body_y + 258.0;
+                if inside([cx, kb_op_y, cw, 50.0]) {
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    let val = (0.10 + t * 0.90).clamp(0.10, 1.00);
+                    settings.keyboard_modal_opacity = val;
+                    let _ = settings.save();
+                    return Some(InGameMenuAction::SetKeyboardModalOpacity(val));
+                }
+                let ms_op_y = body_y + 314.0;
+                if inside([cx, ms_op_y, cw, 50.0]) {
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    let val = (0.10 + t * 0.90).clamp(0.10, 1.00);
+                    settings.mouse_modal_opacity = val;
+                    let _ = settings.save();
+                    return Some(InGameMenuAction::SetMouseModalOpacity(val));
+                }
+                let btns_op_y = body_y + 370.0;
+                if inside([cx, btns_op_y, cw, 50.0]) {
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    let val = (0.10 + t * 0.90).clamp(0.10, 1.00);
+                    settings.floating_buttons_opacity = val;
+                    let _ = settings.save();
+                    return Some(InGameMenuAction::SetFloatingButtonsOpacity(val));
+                }
+                let close_mode_y = body_y + 426.0;
+                let half_w = (cw - 10.0) * 0.5;
+                if inside([cx, close_mode_y, half_w, 42.0]) {
+                    settings.modal_auto_close = false;
+                    let _ = settings.save();
+                    return Some(InGameMenuAction::SetModalAutoClose(false));
+                }
+                if inside([cx + half_w + 10.0, close_mode_y, half_w, 42.0]) {
+                    settings.modal_auto_close = true;
+                    let _ = settings.save();
+                    return Some(InGameMenuAction::SetModalAutoClose(true));
+                }
             }
             _ => {
                 // Tab 3: Advanced & Quick Actions
@@ -3123,11 +3330,11 @@ impl TouchUi {
         let muted_c = theme.text_muted;
         let danger_c = theme.danger;
 
-        let btns_opacity = settings.floating_buttons_opacity.clamp(0.2, 1.0);
+        let btns_opacity = settings.floating_buttons_opacity.clamp(0.10, 1.0);
         let bubble_alpha = if self.floating_menu {
             btns_opacity
         } else {
-            (hud_scale.clamp(0.0, 1.0) * btns_opacity).max(btns_opacity * 0.2).clamp(0.0, 1.0)
+            (hud_scale.clamp(0.0, 1.0) * btns_opacity).max(btns_opacity * 0.2).clamp(0.05, 1.0)
         };
 
         // Draw the 3 independently draggable Minecraft stone-bevel floating buttons: K, M, and ...
@@ -3151,6 +3358,14 @@ impl TouchUi {
         // If K or M direct modal is open without the Control Hub, draw only the modal.
         if !self.floating_menu {
             if self.custom_input_picker != crate::android_touch::PickerStep::None {
+                let op = if matches!(
+                    self.custom_input_picker,
+                    crate::android_touch::PickerStep::Keyboard { .. }
+                ) {
+                    settings.keyboard_modal_opacity
+                } else {
+                    settings.mouse_modal_opacity
+                };
                 draw_input_picker_modal(
                     &mut ui,
                     w,
@@ -3159,8 +3374,11 @@ impl TouchUi {
                     self.custom_kb_scroll_x,
                     true,
                     false,
-                    settings.modal_opacity,
+                    op,
                     self.active_modal_token(),
+                    self.modal_hold,
+                    self.modal_pin,
+                    Some(&self.latched_modal_tokens),
                 );
             }
             ui.finish();
@@ -3285,10 +3503,10 @@ impl TouchUi {
         // Scrollable Right Content Panel with scissor clip and tab transition slide
         let tab_slide = (1.0 - tab_ease) * 14.0;
         let content_height = match self.hub_tab {
-            0 => 648.0,
+            0 => 452.0,
             1 => 368.0,
             2 => 410.0,
-            3 => 242.0,
+            3 => 484.0,
             _ => 340.0,
         };
         let max_scroll = (content_height - body_h).max(0.0);
@@ -3597,49 +3815,6 @@ impl TouchUi {
                     Some(!settings.disable_game_animations),
                     None,
                 );
-
-                // Floating K / M / ... & Modals Settings Card (2 separate opacity sliders + 2-option close mode)
-                ui.text(
-                    Face::SemiBold,
-                    10.2,
-                    cx,
-                    body_y + 448.0,
-                    muted_c,
-                    "FLOATING K / M / ... & MODALS",
-                );
-                let sl_x = cx + 14.0;
-                let sl_w = (cw - 28.0).max(40.0);
-                for (sy, title, val) in [
-                    (body_y + 464.0, "Modal Opacity (Keyboard K / Mouse M)", settings.modal_opacity),
-                    (body_y + 520.0, "Floating Buttons Opacity (K, M, ...)", settings.floating_buttons_opacity),
-                ] {
-                    ui.rounded(cx, sy, cw, 50.0, 11.0, card_bg);
-                    ui.border(cx, sy, cw, 50.0, 11.0, border_c);
-                    ui.text(Face::SemiBold, 10.6, cx + 14.0, sy + 6.0, text_c, title);
-                    let pct_txt = format!("{:.0}%", val * 100.0);
-                    ui.rounded(cx + cw - 60.0, sy + 6.0, 48.0, 18.0, 6.0, card_sel);
-                    ui.border(cx + cw - 60.0, sy + 6.0, 48.0, 18.0, 6.0, accent);
-                    ui.centered_fit(Face::SemiBold, 9.4, [cx + cw - 60.0, sy + 6.0, 48.0, 18.0], accent_hi, &pct_txt);
-                    let sl_y = sy + 33.0;
-                    let frac = ((val - 0.20) / 0.80).clamp(0.0, 1.0);
-                    ui.rounded(sl_x, sl_y, sl_w, 6.0, 3.0, sidebar_bg);
-                    ui.rounded(sl_x, sl_y, (sl_w * frac).max(6.0), 6.0, 3.0, accent);
-                    let thumb_x = sl_x + sl_w * frac;
-                    ui.rounded(thumb_x - 7.0, sl_y - 4.0, 14.0, 14.0, 7.0, accent_hi);
-                    ui.border(thumb_x - 7.0, sl_y - 4.0, 14.0, 14.0, 7.0, text_c);
-                }
-                let cm_y = body_y + 576.0;
-                let half_w = (cw - 10.0) * 0.5;
-                for (i, (title, sub, sel)) in [
-                    ("Manual Close", "Keep K/M modal open until closed", !settings.modal_auto_close),
-                    ("Auto-close", "Close modal after tapping a key", settings.modal_auto_close),
-                ].into_iter().enumerate() {
-                    let rx = cx + i as f32 * (half_w + 10.0);
-                    ui.rounded(rx, cm_y, half_w, 42.0, 9.0, if sel { card_sel } else { card_bg });
-                    ui.stroke_rounded(rx, cm_y, half_w, 42.0, 9.0, if sel { 1.6 } else { 1.0 }, if sel { accent } else { border_c });
-                    ui.text_clipped(Face::SemiBold, 10.4, rx + 12.0, cm_y + 6.0, half_w - 24.0, if sel { accent_hi } else { text_c }, title);
-                    ui.text_clipped(Face::Regular, 8.8, rx + 12.0, cm_y + 23.0, half_w - 24.0, muted_c, sub);
-                }
             }
             1 => {
                 // 1. Control Mode Section
@@ -4151,6 +4326,110 @@ impl TouchUi {
                     Some(settings.inventory_controls),
                     None,
                 );
+
+                // Floating K / M / ... & Modals Settings Card (3 separate 10%-100% opacity sliders + close mode)
+                ui.text(
+                    Face::SemiBold,
+                    10.2,
+                    cx,
+                    body_y + 240.0,
+                    muted_c,
+                    "FLOATING K / M / ... & MODALS",
+                );
+                let op_sl_x = cx + 14.0;
+                let op_sl_w = (cw - 28.0).max(40.0);
+                for (sy, title, val) in [
+                    (
+                        body_y + 258.0,
+                        "Keyboard Modal Opacity (K)",
+                        settings.keyboard_modal_opacity,
+                    ),
+                    (
+                        body_y + 314.0,
+                        "Mouse Modal Opacity (M)",
+                        settings.mouse_modal_opacity,
+                    ),
+                    (
+                        body_y + 370.0,
+                        "Floating Buttons Opacity (K, M, ...)",
+                        settings.floating_buttons_opacity,
+                    ),
+                ] {
+                    ui.rounded(cx, sy, cw, 50.0, 11.0, card_bg);
+                    ui.border(cx, sy, cw, 50.0, 11.0, border_c);
+                    ui.text(Face::SemiBold, 10.6, cx + 14.0, sy + 6.0, text_c, title);
+                    let pct_txt = format!("{:.0}%", val * 100.0);
+                    ui.rounded(cx + cw - 60.0, sy + 6.0, 48.0, 18.0, 6.0, card_sel);
+                    ui.border(cx + cw - 60.0, sy + 6.0, 48.0, 18.0, 6.0, accent);
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        9.4,
+                        [cx + cw - 60.0, sy + 6.0, 48.0, 18.0],
+                        accent_hi,
+                        &pct_txt,
+                    );
+                    let sl_y = sy + 33.0;
+                    let frac = ((val - 0.10) / 0.90).clamp(0.0, 1.0);
+                    ui.rounded(op_sl_x, sl_y, op_sl_w, 6.0, 3.0, sidebar_bg);
+                    ui.rounded(op_sl_x, sl_y, (op_sl_w * frac).max(6.0), 6.0, 3.0, accent);
+                    let thumb_x = op_sl_x + op_sl_w * frac;
+                    ui.rounded(thumb_x - 7.0, sl_y - 4.0, 14.0, 14.0, 7.0, accent_hi);
+                    ui.border(thumb_x - 7.0, sl_y - 4.0, 14.0, 14.0, 7.0, text_c);
+                }
+                let cm_y = body_y + 426.0;
+                let half_w = (cw - 10.0) * 0.5;
+                for (i, (title, sub, sel)) in [
+                    (
+                        "Manual Close",
+                        "Keep K/M modal open until closed",
+                        !settings.modal_auto_close,
+                    ),
+                    (
+                        "Auto-close",
+                        "Close modal after tapping a key",
+                        settings.modal_auto_close,
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let rx = cx + i as f32 * (half_w + 10.0);
+                    ui.rounded(
+                        rx,
+                        cm_y,
+                        half_w,
+                        42.0,
+                        9.0,
+                        if sel { card_sel } else { card_bg },
+                    );
+                    ui.stroke_rounded(
+                        rx,
+                        cm_y,
+                        half_w,
+                        42.0,
+                        9.0,
+                        if sel { 1.6 } else { 1.0 },
+                        if sel { accent } else { border_c },
+                    );
+                    ui.text_clipped(
+                        Face::SemiBold,
+                        10.4,
+                        rx + 12.0,
+                        cm_y + 6.0,
+                        half_w - 24.0,
+                        if sel { accent_hi } else { text_c },
+                        title,
+                    );
+                    ui.text_clipped(
+                        Face::Regular,
+                        8.8,
+                        rx + 12.0,
+                        cm_y + 23.0,
+                        half_w - 24.0,
+                        muted_c,
+                        sub,
+                    );
+                }
             }
             _ => {
                 // Tab 3: Advanced & Quick Actions
@@ -4568,6 +4847,14 @@ impl TouchUi {
 
         // Send Custom Input Picker Sub-Modal
         if self.custom_input_picker != crate::android_touch::PickerStep::None {
+            let op = if matches!(
+                self.custom_input_picker,
+                crate::android_touch::PickerStep::Keyboard { .. }
+            ) {
+                settings.keyboard_modal_opacity
+            } else {
+                settings.mouse_modal_opacity
+            };
             draw_input_picker_modal(
                 &mut ui,
                 w,
@@ -4576,8 +4863,11 @@ impl TouchUi {
                 self.custom_kb_scroll_x,
                 true,
                 false,
-                settings.modal_opacity,
+                op,
                 self.active_modal_token(),
+                self.modal_hold,
+                self.modal_pin,
+                Some(&self.latched_modal_tokens),
             );
         }
 
@@ -5578,6 +5868,9 @@ pub fn draw_hud_editor(
             false,
             mcpe_excl,
             1.0,
+            None,
+            false,
+            false,
             None,
         );
         ui.finish();
