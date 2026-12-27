@@ -220,29 +220,25 @@ impl Game<'_> {
             _ => None,
         };
         if let Some(slot) = slot {
-            let toggle_on = if slot == 0 {
-                self.settings.toggle_crouch
+            let canonical = if slot == 0 {
+                KeyCode::ShiftLeft
             } else {
-                self.settings.toggle_sprint
+                KeyCode::ControlLeft
             };
             self.toggles.0[slot].set_down(down, false);
-            self.sync_toggle(slot);
+            if down {
+                self.keys.press(canonical, Source::Pad);
+            } else {
+                self.keys.release(&canonical, Source::Pad);
+                self.keys.release(&canonical, Source::Keyboard);
+            }
+            if slot == 0 && let Some(player) = &mut self.player {
+                player.shift_key_down = down;
+            }
             if slot == 1 && !down && let Some(player) = &mut self.player {
                 player.sprinting = false;
             }
-            if toggle_on {
-                let canonical = if slot == 0 {
-                    KeyCode::ShiftLeft
-                } else {
-                    KeyCode::ControlLeft
-                };
-                if down {
-                    self.keys.insert(canonical);
-                } else {
-                    self.keys.remove(&canonical);
-                }
-                return;
-            }
+            return;
         }
         let _ = self.mapped_key(key, down, false, key, Source::Pad);
     }
@@ -695,7 +691,12 @@ impl Game<'_> {
                 self.android_touch_ui.virtual_mouse,
             );
         }
-        self.android_touch_ui.draw(hud, &self.gui.atlas, in_menu);
+        let on_title_main = self
+            .title
+            .as_ref()
+            .is_some_and(|t| matches!(t.mode, horizon_client::title::Mode::Main));
+        self.android_touch_ui
+            .draw(hud, &self.gui.atlas, in_menu && !on_title_main);
 
         // Authentic Minecraft stone-bevel Chat Helper Bar (↑ ↓ Tab ← → Clipboard) flush above input bar.
         if self.screen == Screen::Chat && self.title.is_none() {
@@ -889,13 +890,24 @@ impl Game<'_> {
             hud.text(&self.gui.atlas, "N", pcx - 2.5, my + 2.0, 0xFFFFFF55, true);
         }
 
-        // Built-in Android Zoom toggle chip (bottom-right, in-world).
+        // Built-in Android Zoom toggle chip (top-right, clear of Jump/Ascend/Sneak buttons).
         if !in_menu
             && !self.ui.hide_gui
             && self.android_touch_controls.settings.mod_zoom_enabled
             && self.player.is_some()
         {
-            let [zx, zy, zw, zh] = [hud.width - 48.0, hud.height - 54.0, 42.0, 20.0];
+            let zy = if self.android_touch_controls.settings.mod_minimap_enabled {
+                26.0
+                    + self
+                        .android_touch_controls
+                        .settings
+                        .mod_minimap_size
+                        .clamp(48.0, 120.0)
+                    + 6.0
+            } else {
+                26.0
+            };
+            let [zx, zw, zh] = [hud.width - 48.0, 42.0, 18.0];
             let on = self.android_touch_ui.zoom_active;
             hud.fill(
                 &self.gui.atlas,
@@ -903,7 +915,7 @@ impl Game<'_> {
                 zy,
                 zw,
                 zh,
-                if on { 0xE02E7D32 } else { 0xCC222222 },
+                if on { 0xE02E7D32 } else { 0xB8202020 },
             );
             hud.fill(
                 &self.gui.atlas,
@@ -920,13 +932,13 @@ impl Game<'_> {
                 &self.gui.atlas,
                 lbl,
                 zx + ((zw - tw) * 0.5).max(2.0),
-                zy + 6.0,
+                zy + 5.0,
                 0xFFFFFFFF,
                 true,
             );
         }
 
-        // Title Screen Player Card + Customize... button (opens existing Page::Skin).
+        // Title Screen 3D Player standing directly on panorama + Customize... button (Starling-style).
         if self
             .title
             .as_ref()
@@ -937,36 +949,30 @@ impl Game<'_> {
             let card_h = 104.0;
             let cx = hud.width - card_w - 10.0;
             let cy = (hud.height * 0.5 - card_h * 0.5).max(24.0);
-            hud.fill(&self.gui.atlas, cx, cy, card_w, card_h, 0x99141414);
-            hud.fill(&self.gui.atlas, cx, cy, card_w, 1.0, 0xFF7A7A7A);
-            hud.fill(&self.gui.atlas, cx, cy + card_h - 1.0, card_w, 1.0, 0xFF2B2B2B);
             if self.player_model.is_some() {
                 self.draw_player_preview(
                     hud,
-                    cx + 10.0,
+                    cx + 6.0,
                     cy + 14.0,
-                    cx + card_w - 10.0,
-                    cy + 68.0,
-                    22.0,
+                    cx + card_w - 6.0,
+                    cy + 74.0,
+                    26.0,
                     0.0625,
                 );
             } else {
                 // Styled Steve avatar preview when no world session model is loaded yet.
                 let ax = cx + card_w * 0.5;
                 let ay = cy + 20.0;
-                // Hair + Face
                 hud.fill(&self.gui.atlas, ax - 9.0, ay, 18.0, 18.0, 0xFFC69C72);
                 hud.fill(&self.gui.atlas, ax - 9.0, ay, 18.0, 5.0, 0xFF4A2F1B);
                 hud.fill(&self.gui.atlas, ax - 6.0, ay + 8.0, 3.0, 2.0, 0xFF2A2A5A);
                 hud.fill(&self.gui.atlas, ax + 3.0, ay + 8.0, 3.0, 2.0, 0xFF2A2A5A);
                 hud.fill(&self.gui.atlas, ax - 3.0, ay + 12.0, 6.0, 2.0, 0xFF8A5A3C);
-                // Shirt + Arms
                 hud.fill(&self.gui.atlas, ax - 9.0, ay + 18.0, 18.0, 22.0, 0xFF00A8A8);
                 hud.fill(&self.gui.atlas, ax - 15.0, ay + 18.0, 6.0, 18.0, 0xFF00A8A8);
                 hud.fill(&self.gui.atlas, ax - 15.0, ay + 30.0, 6.0, 6.0, 0xFFC69C72);
                 hud.fill(&self.gui.atlas, ax + 9.0, ay + 18.0, 6.0, 18.0, 0xFF00A8A8);
                 hud.fill(&self.gui.atlas, ax + 9.0, ay + 30.0, 6.0, 6.0, 0xFFC69C72);
-                // Legs
                 hud.fill(&self.gui.atlas, ax - 9.0, ay + 40.0, 8.5, 16.0, 0xFF3E4A9E);
                 hud.fill(&self.gui.atlas, ax + 0.5, ay + 40.0, 8.5, 16.0, 0xFF3E4A9E);
             }
@@ -977,21 +983,24 @@ impl Game<'_> {
                 &self.gui.atlas,
                 &short_u,
                 cx + ((card_w - utw) * 0.5).max(3.0),
-                cy + 5.0,
+                cy + 2.0,
                 0xFFFFFFFF,
                 true,
             );
-            let (bx, by, bw, bh) = (cx + 6.0, cy + card_h - 24.0, card_w - 12.0, 18.0);
-            hud.fill(&self.gui.atlas, bx, by, bw, bh, 0xFF3E6E44);
-            hud.fill(&self.gui.atlas, bx, by, bw, 1.0, 0xFF7BE88A);
-            hud.fill(&self.gui.atlas, bx, by + bh - 1.0, bw, 1.0, 0xFF1E3622);
+            let (bx, by, bw, bh) = (cx + 4.0, cy + card_h - 22.0, card_w - 8.0, 20.0);
+            hud.fill(&self.gui.atlas, bx, by, bw, bh, 0xFF6F6F6F);
+            hud.fill(&self.gui.atlas, bx, by, bw, 1.0, 0xFFAFAFAF);
+            hud.fill(&self.gui.atlas, bx, by + bh - 1.0, bw, 1.0, 0xFF333333);
+            hud.fill(&self.gui.atlas, bx, by, 1.0, bh, 0xFFAFAFAF);
+            hud.fill(&self.gui.atlas, bx + bw - 1.0, by, 1.0, bh, 0xFF333333);
+            hud.fill(&self.gui.atlas, bx + 1.0, by + 1.0, bw - 2.0, bh - 2.0, 0xFF727272);
             let clbl = "Customize...";
             let ctw = HudBatch::text_width(&self.gui.atlas, clbl);
             hud.text(
                 &self.gui.atlas,
                 clbl,
                 bx + ((bw - ctw) * 0.5).max(2.0),
-                by + 5.0,
+                by + 6.0,
                 0xFFFFFFFF,
                 true,
             );
@@ -1132,14 +1141,25 @@ impl Game<'_> {
             }
         }
 
-        // In-world Zoom utility chip toggle.
+        // In-world Zoom utility chip toggle (top-right, clear of Jump/Ascend/Sneak).
         if !in_menu
             && !self.ui.hide_gui
             && self.android_touch_controls.settings.mod_zoom_enabled
             && self.player.is_some()
             && touch.phase == TouchPhase::Started
         {
-            let [zx, zy, zw, zh] = [gw - 48.0, gh - 54.0, 42.0, 20.0];
+            let zy = if self.android_touch_controls.settings.mod_minimap_enabled {
+                26.0
+                    + self
+                        .android_touch_controls
+                        .settings
+                        .mod_minimap_size
+                        .clamp(48.0, 120.0)
+                    + 6.0
+            } else {
+                26.0
+            };
+            let [zx, zw, zh] = [gw - 48.0, 42.0, 18.0];
             if p_gui[0] >= zx && p_gui[0] <= zx + zw && p_gui[1] >= zy && p_gui[1] <= zy + zh {
                 self.android_touch_ui.zoom_active = !self.android_touch_ui.zoom_active;
                 self.audio.play_button_click();
@@ -1147,8 +1167,12 @@ impl Game<'_> {
             }
         }
 
-        // 4. Top-right Back button in menus
-        if in_menu && touch.phase == TouchPhase::Started {
+        // 4. Top-right Back button in menus (hidden on main Title screen)
+        let on_title_main = self
+            .title
+            .as_ref()
+            .is_some_and(|t| matches!(t.mode, horizon_client::title::Mode::Main));
+        if in_menu && !on_title_main && touch.phase == TouchPhase::Started {
             if matches!(
                 self.android_touch_ui.action(gw, gh, p_gui, true),
                 Some(crate::touch_ui::Action::Key(KeyCode::Escape))

@@ -545,6 +545,9 @@ pub struct Settings {
     /// In Creative mode, tapping an item slot once grabs a full stack (up to 64).
     #[serde(default = "default_true")]
     pub creative_one_tap_stack: bool,
+    /// Show Starling-style side-by-side Creative catalog + Survival Inventory panels on wide screens.
+    #[serde(default = "default_true")]
+    pub creative_split_inventory: bool,
     /// Optional custom display names for the 14 built-in controls (empty = default Control::name()).
     #[serde(default)]
     pub control_labels: [String; 14],
@@ -701,6 +704,7 @@ impl Default for Settings {
             mod_minimap_size: default_minimap_size(),
             mod_smart_f3_enabled: false,
             creative_one_tap_stack: true,
+            creative_split_inventory: true,
             control_labels: std::array::from_fn(|_| String::new()),
             layouts,
         }

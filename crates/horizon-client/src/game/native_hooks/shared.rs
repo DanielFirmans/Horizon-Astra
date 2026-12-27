@@ -4434,6 +4434,179 @@ impl Game<'_> {
             row.native = Some(NativePage { mappings, settings });
             self.settings.mods.installed.push(row);
         }
+        #[cfg(target_os = "android")]
+        self.list_android_builtin_mods();
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn list_android_builtin_mods(&mut self) {
+        let builtins: [(&str, &str, &str, bool); 4] = [
+            (
+                "horizon_android_zoom",
+                "Zoom Utility",
+                "Tap the top-right Zoom chip or hold C to zoom the camera FOV.",
+                self.android_touch_controls.settings.mod_zoom_enabled,
+            ),
+            (
+                "horizon_android_minimap",
+                "Corner Minimap",
+                "Live top-right surface terrain minimap with player marker and North label.",
+                self.android_touch_controls.settings.mod_minimap_enabled,
+            ),
+            (
+                "horizon_android_smart_f3",
+                "SmartF3 Overlay",
+                "Compact mobile FPS, XYZ, facing direction, and day/time readout.",
+                self.android_touch_controls.settings.mod_smart_f3_enabled,
+            ),
+            (
+                "horizon_android_split_creative",
+                "Split Creative Inventory",
+                "Side-by-side Creative catalog + Survival Inventory panels and 1-Tap 64 stack pickup.",
+                self.android_touch_controls.settings.creative_split_inventory
+                    || self.android_touch_controls.settings.creative_one_tap_stack,
+            ),
+        ];
+        self.settings
+            .mods
+            .installed
+            .retain(|r| !r.id.starts_with("horizon_android_"));
+        for (id, name, desc, enabled) in builtins {
+            if enabled {
+                self.settings.mods.disabled.remove(id);
+                self.settings.mods.enabled.insert(id.to_owned());
+            } else {
+                self.settings.mods.enabled.remove(id);
+                self.settings.mods.disabled.insert(id.to_owned());
+            }
+            self.settings.mods.info.insert(
+                id.to_owned(),
+                horizon_client::mod_list::ModInfo {
+                    name: name.to_owned(),
+                    version: "Built-in".to_owned(),
+                    authors: vec!["Horizon Android".to_owned()],
+                    credits: String::new(),
+                    license: "LGPL-3.0".to_owned(),
+                    license_url: None,
+                    homepage: None,
+                    issues: None,
+                    icon: None,
+                    warnings: Vec::new(),
+                },
+            );
+            let settings = self.android_builtin_settings(id);
+            self.settings.mods.installed.push(Installed {
+                id: id.to_owned(),
+                title: format!("{name} (Built-in)"),
+                description: desc.to_owned(),
+                problem: None,
+                dev: false,
+                native: Some(NativePage {
+                    mappings: Vec::new(),
+                    settings,
+                }),
+            });
+        }
+    }
+    #[cfg(target_os = "android")]
+    fn android_builtin_settings(&self, mod_id: &str) -> Vec<NativeSetting> {
+        let s = &self.android_touch_controls.settings;
+        match mod_id {
+            "horizon_android_zoom" => {
+                let fov_idx = match s.mod_zoom_fov.round() as i32 {
+                    0..=18 => 0,
+                    19..=27 => 1,
+                    28..=38 => 2,
+                    _ => 3,
+                };
+                vec![
+                    NativeSetting {
+                        key: "enabled".into(),
+                        label: "Enabled".into(),
+                        tooltip: Some("Show Zoom chip and allow C-key zoom".into()),
+                        value: NativeSettingValue::Toggle(s.mod_zoom_enabled),
+                        category: None,
+                        show_when: None,
+                    },
+                    NativeSetting {
+                        key: "fov".into(),
+                        label: "Zoom FOV".into(),
+                        tooltip: Some("Target FOV while zoomed".into()),
+                        value: NativeSettingValue::Choice {
+                            options: vec![
+                                "15°".into(),
+                                "25°".into(),
+                                "30°".into(),
+                                "45°".into(),
+                            ],
+                            index: fov_idx,
+                        },
+                        category: None,
+                        show_when: None,
+                    },
+                ]
+            }
+            "horizon_android_minimap" => {
+                let size_idx = match s.mod_minimap_size.round() as i32 {
+                    0..=60 => 0,
+                    61..=76 => 1,
+                    77..=92 => 2,
+                    _ => 3,
+                };
+                vec![
+                    NativeSetting {
+                        key: "enabled".into(),
+                        label: "Enabled".into(),
+                        tooltip: Some("Show top-right terrain minimap".into()),
+                        value: NativeSettingValue::Toggle(s.mod_minimap_enabled),
+                        category: None,
+                        show_when: None,
+                    },
+                    NativeSetting {
+                        key: "size".into(),
+                        label: "Minimap Size".into(),
+                        tooltip: Some("Square size in GUI pixels".into()),
+                        value: NativeSettingValue::Choice {
+                            options: vec![
+                                "56px".into(),
+                                "68px".into(),
+                                "84px".into(),
+                                "100px".into(),
+                            ],
+                            index: size_idx,
+                        },
+                        category: None,
+                        show_when: None,
+                    },
+                ]
+            }
+            "horizon_android_smart_f3" => vec![NativeSetting {
+                key: "enabled".into(),
+                label: "Enabled".into(),
+                tooltip: Some("Show compact FPS, XYZ, facing & day/time card".into()),
+                value: NativeSettingValue::Toggle(s.mod_smart_f3_enabled),
+                category: None,
+                show_when: None,
+            }],
+            "horizon_android_split_creative" => vec![
+                NativeSetting {
+                    key: "split".into(),
+                    label: "Side-by-Side Split".into(),
+                    tooltip: Some("Show Creative catalog and Survival Inventory side by side".into()),
+                    value: NativeSettingValue::Toggle(s.creative_split_inventory),
+                    category: None,
+                    show_when: None,
+                },
+                NativeSetting {
+                    key: "one_tap_stack".into(),
+                    label: "1-Tap Full Stack (64)".into(),
+                    tooltip: Some("Grab a full stack on the first tap in Creative".into()),
+                    value: NativeSettingValue::Toggle(s.creative_one_tap_stack),
+                    category: None,
+                    show_when: None,
+                },
+            ],
+            _ => Vec::new(),
+        }
     }
     /// The settings mod `mod_id` registered, with their kept values, as its page shows them.
     fn native_page_settings(&self, mod_id: &str) -> Vec<NativeSetting> {
@@ -4507,6 +4680,46 @@ impl Game<'_> {
             return;
         };
         let (id, key) = (row.id.clone(), setting.key.clone());
+        #[cfg(target_os = "android")]
+        if id.starts_with("horizon_android_") {
+            let value = setting.value.clone();
+            let s = &mut self.android_touch_controls.settings;
+            match (id.as_str(), key.as_str(), value) {
+                ("horizon_android_zoom", "enabled", NativeSettingValue::Toggle(on)) => {
+                    s.mod_zoom_enabled = on;
+                    if !on {
+                        self.android_touch_ui.zoom_active = false;
+                    }
+                }
+                ("horizon_android_zoom", "fov", NativeSettingValue::Choice { index, .. }) => {
+                    s.mod_zoom_fov = [15.0, 25.0, 30.0, 45.0].get(index).copied().unwrap_or(30.0);
+                }
+                ("horizon_android_minimap", "enabled", NativeSettingValue::Toggle(on)) => {
+                    s.mod_minimap_enabled = on;
+                }
+                ("horizon_android_minimap", "size", NativeSettingValue::Choice { index, .. }) => {
+                    s.mod_minimap_size =
+                        [56.0, 68.0, 84.0, 100.0].get(index).copied().unwrap_or(68.0);
+                }
+                ("horizon_android_smart_f3", "enabled", NativeSettingValue::Toggle(on)) => {
+                    s.mod_smart_f3_enabled = on;
+                }
+                ("horizon_android_split_creative", "split", NativeSettingValue::Toggle(on)) => {
+                    s.creative_split_inventory = on;
+                }
+                (
+                    "horizon_android_split_creative",
+                    "one_tap_stack",
+                    NativeSettingValue::Toggle(on),
+                ) => {
+                    s.creative_one_tap_stack = on;
+                }
+                _ => {}
+            }
+            let _ = self.android_touch_controls.settings.save();
+            self.list_android_builtin_mods();
+            return;
+        }
         let spec = mod_api::__private::setting(&id, &key);
         let kept = spec.and_then(|spec| match &setting.value {
             NativeSettingValue::Toggle(on) => spec.store(mod_api::SettingValue::Toggle(*on)),
@@ -4545,6 +4758,20 @@ impl Game<'_> {
         let Some(id) = self.settings.mods.installed.get(i).map(|m| m.id.clone()) else {
             return;
         };
+        #[cfg(target_os = "android")]
+        if id.starts_with("horizon_android_") {
+            let settings = self.android_builtin_settings(&id);
+            if let Some(page) = self
+                .settings
+                .mods
+                .installed
+                .get_mut(i)
+                .and_then(|m| m.native.as_mut())
+            {
+                page.settings = settings;
+            }
+            return;
+        }
         let settings = self.native_page_settings(&id);
         let row = self.settings.mods.installed.get_mut(i);
         if let Some(page) = row.and_then(|m| m.native.as_mut()) {

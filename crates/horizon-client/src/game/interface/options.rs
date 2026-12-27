@@ -303,6 +303,8 @@ impl Game<'_> {
         ui.open_at(!from_title && self.title.is_none(), page);
         ui.minecart_improvements = minecart_improvements;
         ui.languages = lang::available(&[&self.pack.source]);
+        #[cfg(target_os = "android")]
+        self.list_android_builtin_mods();
         self.refresh_pack_lists();
         if direct {
             self.capture(false);
