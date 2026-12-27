@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <b>Minecraft 26.4.1, rewritten from scratch in Rust.</b><br>
+  <b>Minecraft 26.4.1, rewritten from scratch in Rust And Port To Android!!.</b><br>
   Play on existing worlds and servers.
 </p>
 
