@@ -57,6 +57,8 @@ pub enum Action {
     Back,
     /// Config: the settings page of the native mod at this index of `ModList::installed`.
     Config(usize),
+    /// Toggle ON/OFF directly from the Mods list screen.
+    Toggle(usize),
     /// Homepage, Issues or the license: this link, through a confirmation.
     Link(String),
     /// A click to copy the mod id or version.
@@ -82,6 +84,8 @@ struct Entry {
     index: Option<usize>,
     /// It has a settings page for Config to open.
     config: bool,
+    /// Whether this installed/built-in mod is currently enabled.
+    is_enabled: bool,
     /// Why it is not running, or that it is not on; stays above the scroller.
     status: Option<Text>,
     /// Dependency-policy notices, independently scrollable below the status.
@@ -171,6 +175,8 @@ struct Geo {
     panel: [i32; 4],
     /// Homepage, Issues and Config.
     buttons: [[i32; 4]; 3],
+    /// Direct ON/OFF switch button in the top-right of the info panel.
+    toggle: [i32; 4],
     /// Open Mods Folder and Back.
     footer: [[i32; 4]; 2],
 }
@@ -373,6 +379,7 @@ impl ModsScreen {
                     .native
                     .as_ref()
                     .is_some_and(|page| !page.settings.is_empty() || !page.mappings.is_empty()),
+                is_enabled: !mods.disabled.contains(&installed.id),
                 status,
                 note,
             });
@@ -450,6 +457,12 @@ impl ModsScreen {
                     CONTROL_H,
                 ]
             }),
+            toggle: [
+                panel_x + panel_w - 48,
+                HEADER_H + 2,
+                44,
+                CONTROL_H,
+            ],
             footer: [0, 1].map(|i| [footer_x + i * (footer_w + 4), footer_y, footer_w, 20]),
         }
     }
@@ -889,6 +902,14 @@ impl ModsScreen {
             };
             return (action.clone(), action != Action::None);
         }
+        if let Some(index) = e.index
+            && hit(g.toggle, x, y)
+        {
+            if let Some(sel) = self.selected.and_then(|s| self.entries.get_mut(s)) {
+                sel.is_enabled = !sel.is_enabled;
+            }
+            return (Action::Toggle(index), true);
+        }
         if !hit(g.panel, x, y) {
             return (Action::None, false);
         }
@@ -1151,6 +1172,26 @@ impl ModsScreen {
             );
         }
         let e = selected;
+        if let Some(e) = e
+            && e.index.is_some()
+        {
+            let r = g.toggle;
+            let hover = d::inside(mouse, r[0], r[1], r[2], r[3]);
+            crate::widgets::widget_cursor(hover, true);
+            let label_txt = if e.is_enabled {
+                Text::colored("ON", 0x55FF55)
+            } else {
+                Text::colored("OFF", RED)
+            };
+            crate::widgets::record(
+                &label_txt.plain(),
+                [r[0] as f32, r[1] as f32, r[2] as f32, r[3] as f32],
+                true,
+            );
+            d::button(
+                &mut out, m, &label_txt, r[0], r[1], r[2], r[3], true, hover, now_ms,
+            );
+        }
         let enabled = [
             e.is_some_and(|e| e.homepage.is_some()),
             e.is_some_and(|e| e.issues.is_some()),
@@ -1273,7 +1314,20 @@ impl ModsScreen {
                 room,
             );
             if !e.version.is_empty() {
-                let version = Text::colored(e.version.clone(), d::GRAY);
+                let sub = if e.index.is_some() {
+                    let badge = if e.is_enabled { "ON" } else { "OFF" };
+                    format!("{} · {badge}", e.version)
+                } else {
+                    e.version.clone()
+                };
+                let color = if e.index.is_some() && !e.is_enabled {
+                    RED
+                } else if e.index.is_some() {
+                    0x55CC55
+                } else {
+                    d::GRAY
+                };
+                let version = Text::colored(sub, color);
                 d::string_widget(out, m, &version, text_left, cy + 4 + 9, room);
             }
         }

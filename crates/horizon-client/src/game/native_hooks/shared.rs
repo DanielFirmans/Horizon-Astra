@@ -4439,7 +4439,7 @@ impl Game<'_> {
     }
     #[cfg(target_os = "android")]
     pub(super) fn list_android_builtin_mods(&mut self) {
-        let builtins: [(&str, &str, &str, bool); 4] = [
+        let builtins: [(&str, &str, &str, bool); 5] = [
             (
                 "horizon_android_zoom",
                 "Zoom Utility",
@@ -4448,8 +4448,8 @@ impl Game<'_> {
             ),
             (
                 "horizon_android_minimap",
-                "Corner Minimap",
-                "Live top-right surface terrain minimap with player marker and North label.",
+                "Minimap",
+                "GPU-cached terrain minimap with Corner, Size, Shape, Zoom, and Turn with the player.",
                 self.android_touch_controls.settings.mod_minimap_enabled,
             ),
             (
@@ -4459,11 +4459,16 @@ impl Game<'_> {
                 self.android_touch_controls.settings.mod_smart_f3_enabled,
             ),
             (
+                "horizon_android_fps_overlay",
+                "FPS Counter",
+                "Built-in live frames-per-second overlay for Android.",
+                self.android_touch_controls.settings.mod_fps_overlay_enabled,
+            ),
+            (
                 "horizon_android_split_creative",
                 "Split Creative Inventory",
                 "Side-by-side Creative catalog + Survival Inventory panels and 1-Tap 64 stack pickup.",
-                self.android_touch_controls.settings.creative_split_inventory
-                    || self.android_touch_controls.settings.creative_one_tap_stack,
+                self.android_touch_controls.settings.creative_split_inventory,
             ),
         ];
         self.settings
@@ -4482,10 +4487,14 @@ impl Game<'_> {
                 id.to_owned(),
                 horizon_client::mod_list::ModInfo {
                     name: name.to_owned(),
-                    version: "Built-in".to_owned(),
+                    version: if id == "horizon_android_minimap" {
+                        "2.0.0".to_owned()
+                    } else {
+                        "Built-in".to_owned()
+                    },
                     authors: vec!["Horizon Android".to_owned()],
                     credits: String::new(),
-                    license: "LGPL-3.0".to_owned(),
+                    license: "MIT / LGPL-3.0".to_owned(),
                     license_url: None,
                     homepage: None,
                     issues: None,
@@ -4496,7 +4505,7 @@ impl Game<'_> {
             let settings = self.android_builtin_settings(id);
             self.settings.mods.installed.push(Installed {
                 id: id.to_owned(),
-                title: format!("{name} (Built-in)"),
+                title: name.to_owned(),
                 description: desc.to_owned(),
                 problem: None,
                 dev: false,
@@ -4505,6 +4514,46 @@ impl Game<'_> {
                     settings,
                 }),
             });
+        }
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn sync_android_builtin_switches(&mut self) {
+        let disabled = &self.settings.mods.disabled;
+        let s = &mut self.android_touch_controls.settings;
+        let mut changed = false;
+        let zoom_on = !disabled.contains("horizon_android_zoom");
+        if s.mod_zoom_enabled != zoom_on {
+            s.mod_zoom_enabled = zoom_on;
+            if !zoom_on {
+                self.android_touch_ui.zoom_active = false;
+            }
+            changed = true;
+        }
+        let minimap_on = !disabled.contains("horizon_android_minimap");
+        if s.mod_minimap_enabled != minimap_on {
+            s.mod_minimap_enabled = minimap_on;
+            changed = true;
+        }
+        let smart_f3_on = !disabled.contains("horizon_android_smart_f3");
+        if s.mod_smart_f3_enabled != smart_f3_on {
+            s.mod_smart_f3_enabled = smart_f3_on;
+            changed = true;
+        }
+        let fps_on = !disabled.contains("horizon_android_fps_overlay")
+            || !disabled.contains("fps_overlay")
+                && self.settings.mods.installed.iter().any(|m| m.id == "fps_overlay");
+        if s.mod_fps_overlay_enabled != fps_on {
+            s.mod_fps_overlay_enabled = fps_on;
+            changed = true;
+        }
+        let split_on = !disabled.contains("horizon_android_split_creative");
+        if s.creative_split_inventory != split_on {
+            s.creative_split_inventory = split_on;
+            changed = true;
+        }
+        if changed {
+            let _ = s.save();
+            self.list_android_builtin_mods();
         }
     }
     #[cfg(target_os = "android")]
@@ -4547,33 +4596,82 @@ impl Game<'_> {
             }
             "horizon_android_minimap" => {
                 let size_idx = match s.mod_minimap_size.round() as i32 {
-                    0..=60 => 0,
-                    61..=76 => 1,
-                    77..=92 => 2,
-                    _ => 3,
+                    0..=66 => 0,
+                    67..=96 => 1,
+                    _ => 2,
                 };
                 vec![
                     NativeSetting {
                         key: "enabled".into(),
                         label: "Enabled".into(),
-                        tooltip: Some("Show top-right terrain minimap".into()),
+                        tooltip: Some("Show GPU-cached terrain minimap".into()),
                         value: NativeSettingValue::Toggle(s.mod_minimap_enabled),
                         category: None,
                         show_when: None,
                     },
                     NativeSetting {
-                        key: "size".into(),
-                        label: "Minimap Size".into(),
-                        tooltip: Some("Square size in GUI pixels".into()),
+                        key: "corner".into(),
+                        label: "Corner".into(),
+                        tooltip: Some("Screen corner for the minimap".into()),
                         value: NativeSettingValue::Choice {
                             options: vec![
-                                "56px".into(),
-                                "68px".into(),
-                                "84px".into(),
-                                "100px".into(),
+                                "Top right".into(),
+                                "Top left".into(),
+                                "Bottom right".into(),
+                                "Bottom left".into(),
+                            ],
+                            index: (s.mod_minimap_corner as usize).min(3),
+                        },
+                        category: None,
+                        show_when: None,
+                    },
+                    NativeSetting {
+                        key: "size".into(),
+                        label: "Size".into(),
+                        tooltip: Some("Minimap display size".into()),
+                        value: NativeSettingValue::Choice {
+                            options: vec![
+                                "Small".into(),
+                                "Medium".into(),
+                                "Large".into(),
                             ],
                             index: size_idx,
                         },
+                        category: None,
+                        show_when: None,
+                    },
+                    NativeSetting {
+                        key: "shape".into(),
+                        label: "Shape".into(),
+                        tooltip: Some("Square or round minimap frame".into()),
+                        value: NativeSettingValue::Choice {
+                            options: vec!["Square".into(), "Round".into()],
+                            index: usize::from(s.mod_minimap_shape_round),
+                        },
+                        category: None,
+                        show_when: None,
+                    },
+                    NativeSetting {
+                        key: "zoom".into(),
+                        label: "Zoom".into(),
+                        tooltip: Some("Terrain blocks shown per pixel".into()),
+                        value: NativeSettingValue::Choice {
+                            options: vec![
+                                "0.5 blocks per pixel".into(),
+                                "1 block per pixel".into(),
+                                "2 blocks per pixel".into(),
+                                "4 blocks per pixel".into(),
+                            ],
+                            index: (s.mod_minimap_zoom as usize).min(3),
+                        },
+                        category: None,
+                        show_when: None,
+                    },
+                    NativeSetting {
+                        key: "rotate".into(),
+                        label: "Turn with the player".into(),
+                        tooltip: Some("Rotate the minimap to match camera yaw".into()),
+                        value: NativeSettingValue::Toggle(s.mod_minimap_rotate),
                         category: None,
                         show_when: None,
                     },
@@ -4584,6 +4682,14 @@ impl Game<'_> {
                 label: "Enabled".into(),
                 tooltip: Some("Show compact FPS, XYZ, facing & day/time card".into()),
                 value: NativeSettingValue::Toggle(s.mod_smart_f3_enabled),
+                category: None,
+                show_when: None,
+            }],
+            "horizon_android_fps_overlay" => vec![NativeSetting {
+                key: "enabled".into(),
+                label: "Enabled".into(),
+                tooltip: Some("Show live FPS counter in top-left corner".into()),
+                value: NativeSettingValue::Toggle(s.mod_fps_overlay_enabled),
                 category: None,
                 show_when: None,
             }],
@@ -4697,12 +4803,27 @@ impl Game<'_> {
                 ("horizon_android_minimap", "enabled", NativeSettingValue::Toggle(on)) => {
                     s.mod_minimap_enabled = on;
                 }
+                ("horizon_android_minimap", "corner", NativeSettingValue::Choice { index, .. }) => {
+                    s.mod_minimap_corner = (index.min(3)) as u8;
+                }
                 ("horizon_android_minimap", "size", NativeSettingValue::Choice { index, .. }) => {
                     s.mod_minimap_size =
-                        [56.0, 68.0, 84.0, 100.0].get(index).copied().unwrap_or(68.0);
+                        [56.0, 80.0, 112.0].get(index).copied().unwrap_or(80.0);
+                }
+                ("horizon_android_minimap", "shape", NativeSettingValue::Choice { index, .. }) => {
+                    s.mod_minimap_shape_round = index == 1;
+                }
+                ("horizon_android_minimap", "zoom", NativeSettingValue::Choice { index, .. }) => {
+                    s.mod_minimap_zoom = (index.min(3)) as u8;
+                }
+                ("horizon_android_minimap", "rotate", NativeSettingValue::Toggle(on)) => {
+                    s.mod_minimap_rotate = on;
                 }
                 ("horizon_android_smart_f3", "enabled", NativeSettingValue::Toggle(on)) => {
                     s.mod_smart_f3_enabled = on;
+                }
+                ("horizon_android_fps_overlay", "enabled", NativeSettingValue::Toggle(on)) => {
+                    s.mod_fps_overlay_enabled = on;
                 }
                 ("horizon_android_split_creative", "split", NativeSettingValue::Toggle(on)) => {
                     s.creative_split_inventory = on;

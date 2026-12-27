@@ -124,9 +124,33 @@ impl Game<'_> {
         };
         Some((m.corner, m.size, view))
     }
-    /// The minimap shown: a native mod's (`native_minimap`).
+    /// The minimap shown: a native mod's (`native_minimap`), or Android's built-in Minimap 2.0.0.
     fn minimap_wanted(&self) -> Option<mod_api::Minimap> {
-        self.native_minimap_now()
+        if let Some(m) = self.native_minimap_now() {
+            return Some(m);
+        }
+        #[cfg(target_os = "android")]
+        if self.android_touch_controls.settings.mod_minimap_enabled {
+            let s = &self.android_touch_controls.settings;
+            let corner = match s.mod_minimap_corner {
+                1 => mod_api::Corner::TopLeft,
+                2 => mod_api::Corner::BottomRight,
+                3 => mod_api::Corner::BottomLeft,
+                _ => mod_api::Corner::TopRight,
+            };
+            let blocks_per_pixel = [0.5, 1.0, 2.0, 4.0]
+                .get(s.mod_minimap_zoom as usize)
+                .copied()
+                .unwrap_or(1.0);
+            return Some(mod_api::Minimap {
+                corner,
+                size: s.mod_minimap_size.clamp(48.0, 128.0),
+                blocks_per_pixel,
+                rotate: s.mod_minimap_rotate,
+                round: s.mod_minimap_shape_round,
+            });
+        }
+        None
     }
     /// Refresh the minimap's tiles within the frame budget, recompose its
     /// image when the view or a tile changed, and queue the upload.

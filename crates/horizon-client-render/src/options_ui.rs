@@ -3740,6 +3740,19 @@ impl OptionsUi {
                     self.push(Page::NativeMod(i));
                     events.push(Event::NativeSettings(i));
                 }
+                Do::Toggle(i) => {
+                    if let Some(m) = s.mods.installed.get(i) {
+                        let id = m.id.clone();
+                        if s.mods.disabled.contains(&id) {
+                            s.mods.disabled.remove(&id);
+                            s.mods.enabled.insert(id);
+                        } else {
+                            s.mods.enabled.remove(&id);
+                            s.mods.disabled.insert(id);
+                        }
+                        events.push(Event::Changed);
+                    }
+                }
                 Do::Link(url) => events.push(Event::OpenLink(url)),
                 Do::Copy(text) => events.push(Event::CopyText(text)),
             }

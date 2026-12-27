@@ -597,6 +597,8 @@ impl Game<'_> {
                     self.apply_settings();
                     self.switch_mods();
                     self.sync_native_switches();
+                    #[cfg(target_os = "android")]
+                    self.sync_android_builtin_switches();
                     self.sync_pregen_option();
                     self.sync_agent_control();
                     self.ui.options.agent_status = self.agent_status_lines();

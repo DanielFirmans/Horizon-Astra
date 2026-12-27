@@ -434,6 +434,11 @@ pub fn open_documents(id: &str) -> bool {
             let home = std::env::current_dir().unwrap_or_default();
             crate::document_store::folder_id(crate::document_store::profile(&home), "configuration")
         }
+        "skins" => {
+            let home = std::env::current_dir().unwrap_or_default();
+            let _ = std::fs::create_dir_all(home.join("skins"));
+            crate::document_store::folder_id(crate::document_store::profile(&home), "skins")
+        }
         other => other.to_owned(),
     };
     with_context(|env, activity| {

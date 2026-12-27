@@ -539,9 +539,24 @@ pub struct Settings {
     /// Minimap square size in GUI pixels (48..120).
     #[serde(default = "default_minimap_size")]
     pub mod_minimap_size: f32,
+    /// Minimap corner: 0=Top right, 1=Top left, 2=Bottom right, 3=Bottom left.
+    #[serde(default)]
+    pub mod_minimap_corner: u8,
+    /// Minimap shape: false=Square, true=Round.
+    #[serde(default)]
+    pub mod_minimap_shape_round: bool,
+    /// Minimap zoom index: 0=0.5, 1=1, 2=2, 3=4 blocks per pixel.
+    #[serde(default = "default_minimap_zoom")]
+    pub mod_minimap_zoom: u8,
+    /// Minimap rotates with player yaw when true.
+    #[serde(default)]
+    pub mod_minimap_rotate: bool,
     /// Built-in Android compact SmartF3 HUD readout toggle.
     #[serde(default)]
     pub mod_smart_f3_enabled: bool,
+    /// Built-in FPS Counter HUD overlay fallback toggle.
+    #[serde(default)]
+    pub mod_fps_overlay_enabled: bool,
     /// In Creative mode, tapping an item slot once grabs a full stack (up to 64).
     #[serde(default = "default_true")]
     pub creative_one_tap_stack: bool,
@@ -553,6 +568,9 @@ pub struct Settings {
     pub control_labels: [String; 14],
     #[serde(deserialize_with = "deserialize_layouts")]
     pub layouts: [[Placement; 14]; 3],
+}
+fn default_minimap_zoom() -> u8 {
+    1
 }
 fn default_zoom_fov() -> f32 {
     30.0
@@ -702,7 +720,12 @@ impl Default for Settings {
             mod_zoom_fov: default_zoom_fov(),
             mod_minimap_enabled: false,
             mod_minimap_size: default_minimap_size(),
+            mod_minimap_corner: 0,
+            mod_minimap_shape_round: false,
+            mod_minimap_zoom: default_minimap_zoom(),
+            mod_minimap_rotate: false,
             mod_smart_f3_enabled: false,
+            mod_fps_overlay_enabled: false,
             creative_one_tap_stack: true,
             creative_split_inventory: true,
             control_labels: std::array::from_fn(|_| String::new()),

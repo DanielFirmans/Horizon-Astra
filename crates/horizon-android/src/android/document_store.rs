@@ -96,6 +96,7 @@ fn resolve(home: &Path, id: &str) -> io::Result<Document> {
             Some("shaders") => ("shaderpacks", "Shader Packs"),
             Some("worlds") => ("saves", "Worlds"),
             Some("screenshots") => ("screenshots", "Screenshots"),
+            Some("skins") => ("skins", "Skins"),
             Some("configuration") => ("", "Configuration"),
             _ => return Err(invalid()),
         };

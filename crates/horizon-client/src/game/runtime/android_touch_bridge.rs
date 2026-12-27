@@ -47,6 +47,21 @@ pub(in crate::game) struct AndroidTouchHeld {
     /// Toggle-latched Sneak/Sprint from the K/M modal.
     modal_sneak: bool,
     modal_sprint: bool,
+    /// One-shot Shift toggle inside the K modal when typing uppercase/symbols in non-Hold mode.
+    modal_shift_once: bool,
+    /// Persistent world tap aim kept alive until the queued click/use is executed by the game.
+    pub(in crate::game) touch_aim: Option<[f32; 2]>,
+    /// Starling-style Skin Customization (`Page::Skin`) UI state.
+    skin_tab_capes: bool,
+    skin_auto_rotate: bool,
+    skin_ely_enabled: bool,
+    skin_scroll: f32,
+    skin_scroll_touch: Option<(u64, f32, f32, bool)>,
+    skin_model_slim: bool,
+    skin_selected: Option<String>,
+    skin_cape_mode: u8,
+    skin_saved_files: Vec<String>,
+    skin_saved_loaded: bool,
     /// Last applied `PadState` movement flags (for releasing cleanly).
     was_in_menu: bool,
     /// Deferred settings save flag (flushed on slider release or discrete button tap).
@@ -230,12 +245,11 @@ impl Game<'_> {
                 self.keys.press(canonical, Source::Pad);
             } else {
                 self.keys.release(&canonical, Source::Pad);
-                self.keys.release(&canonical, Source::Keyboard);
             }
             if slot == 0 && let Some(player) = &mut self.player {
-                player.shift_key_down = down;
+                player.shift_key_down = down || self.keys.raw(&canonical);
             }
-            if slot == 1 && !down && let Some(player) = &mut self.player {
+            if slot == 1 && !down && !self.keys.raw(&canonical) && let Some(player) = &mut self.player {
                 player.sprinting = false;
             }
             return;
@@ -284,6 +298,7 @@ impl Game<'_> {
             self.android_touch_held.pad_use = false;
             let _ = self.play_mouse(MouseButton::Right, false);
         }
+        self.android_touch_held.touch_aim = None;
         self.android_touch_controls.clear();
     }
 
@@ -297,7 +312,6 @@ impl Game<'_> {
             if !clear_latches && now < until {
                 keep_keys.push((key, until));
             } else if !self.android_touch_held.latched_keys.contains(&key) {
-                self.physical_keys.remove(&key);
                 let _ = self.mapped_key(key, false, false, key, Source::Pad);
             }
         }
@@ -315,11 +329,21 @@ impl Game<'_> {
         self.android_touch_held.modal_mouse = keep_mouse;
 
         if clear_latches {
-            // Release latched keys while keeping `modal_hold` toggle and toggled effects (F3, F3+G) ON.
+            // Reset modal key latches ONLY — keep `modal_hold` toggle, active Sneak/Sprint toggles,
+            // toggled game effects (F3, F3+G), and any physical hardware keyboard holds intact.
             let latched_k: Vec<KeyCode> = self.android_touch_held.latched_keys.drain().collect();
             for key in latched_k {
-                self.physical_keys.remove(&key);
                 let _ = self.debug_key(key, horizon_client::debug_keys::KeyAction::Release);
+                if matches!(key, KeyCode::ShiftLeft | KeyCode::ShiftRight)
+                    && self.android_touch_held.modal_sneak
+                {
+                    continue;
+                }
+                if matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight)
+                    && self.android_touch_held.modal_sprint
+                {
+                    continue;
+                }
                 self.android_set_toggle_key(key, false);
             }
             let latched_m: Vec<MouseButton> =
@@ -328,13 +352,16 @@ impl Game<'_> {
                 let _ = self.play_mouse(btn, false);
             }
             self.android_touch_ui.latched_modal_tokens.clear();
-            if self.android_touch_held.modal_sneak {
-                self.android_touch_held.modal_sneak = false;
-                self.android_set_toggle_key(KeyCode::ShiftLeft, false);
-            }
-            if self.android_touch_held.modal_sprint {
-                self.android_touch_held.modal_sprint = false;
-                self.android_set_toggle_key(KeyCode::ControlLeft, false);
+            self.android_touch_held.modal_shift_once = false;
+            if force_all {
+                if self.android_touch_held.modal_sneak {
+                    self.android_touch_held.modal_sneak = false;
+                    self.android_set_toggle_key(KeyCode::ShiftLeft, false);
+                }
+                if self.android_touch_held.modal_sprint {
+                    self.android_touch_held.modal_sprint = false;
+                    self.android_set_toggle_key(KeyCode::ControlLeft, false);
+                }
             }
         }
     }
@@ -459,9 +486,20 @@ impl Game<'_> {
             self.android_touch_held.pad_keys.insert(key);
             self.android_set_toggle_key(key, true);
         }
+        // Re-assert Sneak/Sprint if `sync_toggle` or focus updates cleared `self.keys` while the button is still held.
+        if desired.contains(&KeyCode::ShiftLeft) && !self.keys.raw(&KeyCode::ShiftLeft) {
+            self.android_set_toggle_key(KeyCode::ShiftLeft, true);
+        }
+        if desired.contains(&KeyCode::ControlLeft) && !self.keys.raw(&KeyCode::ControlLeft) {
+            self.android_set_toggle_key(KeyCode::ControlLeft, true);
+        }
 
         if inv_walk {
             return;
+        }
+        // Persist the tapped/held world aim ray across redraws until the action finishes.
+        if let Some(point) = self.android_touch_controls.aim {
+            self.android_touch_held.touch_aim = Some(point);
         }
         let want_attack = state.triggers[1] > 0.5
             || self
@@ -483,9 +521,14 @@ impl Game<'_> {
         }
 
         // Short world tap (Tap-to-Interact / D-Pad Tap modes):
-        // Resolve immediately while `self.android_touch_controls.aim` points at the tapped spot.
+        // Resolve synchronously while `self.android_touch_held.touch_aim` points at the tapped spot.
+        let mut fired_tap = false;
         if let Some(held_use) = self.android_touch_controls.take_tap() {
-            if self.android_touch_ui.virtual_mouse && self.screen == Screen::Playing {
+            fired_tap = true;
+            if self.android_touch_ui.goy_in_game_mouse
+                && self.android_touch_ui.virtual_mouse
+                && self.screen == Screen::Playing
+            {
                 if self.remote.is_some() {
                     self.remote_start_attack();
                 } else {
@@ -500,10 +543,24 @@ impl Game<'_> {
                 } else {
                     self.attack();
                 }
-            } else if !held_use {
-                let _ = self.play_mouse(MouseButton::Right, true);
-                let _ = self.play_mouse(MouseButton::Right, false);
+            } else if !held_use && self.screen == Screen::Playing {
+                if self.remote.is_some() {
+                    // Remote queues right-click into the next tick: keep touch_aim until consumed!
+                    let _ = self.play_mouse(MouseButton::Right, true);
+                    let _ = self.play_mouse(MouseButton::Right, false);
+                } else {
+                    let _ = self.use_item();
+                    self.android_touch_held.touch_aim = None;
+                }
             }
+        }
+        if !fired_tap
+            && !want_attack
+            && !want_use
+            && self.android_touch_controls.aim.is_none()
+            && self.remote.is_none()
+        {
+            self.android_touch_held.touch_aim = None;
         }
     }
 
@@ -530,6 +587,7 @@ impl Game<'_> {
     /// Whether the Android overlay / HUD needs fresh frames every redraw.
     pub(super) fn android_touch_busy(&self) -> bool {
         self.android_touch_controls.editor.is_some()
+            || self.android_touch_ui.preset_dialog.is_some()
             || self.android_touch_ui.floating_menu
             || self.android_touch_ui.confirm_launcher_open
             || self.android_touch_ui.presets_modal_open
@@ -548,7 +606,7 @@ impl Game<'_> {
     }
 
     /// Pumps edits from Android's soft keyboard (IME) into the focused Minecraft text field
-    /// (and preset/editor label fields when the HUD Layout Editor is open).
+    /// (and preset/editor label fields when the HUD Layout Editor or Save Preset dialog is open).
     pub(super) fn android_poll_ime(&mut self) {
         if let Some(ed) = self.android_touch_controls.editor.as_mut()
             && std::mem::take(&mut ed.keyboard_request)
@@ -564,7 +622,9 @@ impl Game<'_> {
             self.ime_allowed = true;
         }
         for event in horizon_client_render::android_runtime::ime_poll() {
-            if self.android_touch_controls.editor.is_some() {
+            if self.android_touch_controls.editor.is_some()
+                || self.android_touch_ui.preset_dialog.is_some()
+            {
                 use horizon_client::android_osk::Output;
                 let out = match &event {
                     horizon_client_render::android_runtime::ImeEvent::Text(t) => {
@@ -576,14 +636,17 @@ impl Game<'_> {
                     horizon_client_render::android_runtime::ImeEvent::Enter => Output::Enter,
                     horizon_client_render::android_runtime::ImeEvent::Close => Output::Close,
                 };
-                if crate::touch_ui::apply_editor_button_label_output(
-                    &mut self.android_touch_controls,
-                    &out,
-                ) || crate::touch_ui::apply_editor_or_preset_output(
-                    self.android_touch_controls.editor.as_mut(),
-                    self.android_touch_ui.preset_dialog.as_mut(),
-                    &out,
-                ) {
+                let handled = (self.android_touch_controls.editor.is_some()
+                    && crate::touch_ui::apply_editor_button_label_output(
+                        &mut self.android_touch_controls,
+                        &out,
+                    ))
+                    || crate::touch_ui::apply_editor_or_preset_output(
+                        self.android_touch_controls.editor.as_mut(),
+                        self.android_touch_ui.preset_dialog.as_mut(),
+                        &out,
+                    );
+                if handled {
                     if crate::touch_ui::output_dismisses(&out) {
                         horizon_client_render::android_runtime::ime_hide();
                         self.ime_allowed = false;
@@ -593,10 +656,14 @@ impl Game<'_> {
             }
             match event {
                 horizon_client_render::android_runtime::ImeEvent::Backspace => {
-                    let _ = self.text_entry(super::text_entry::TextEntry::Backspace);
+                    if self.text_field_focused() {
+                        let _ = self.text_entry(super::text_entry::TextEntry::Backspace);
+                    }
                 }
                 horizon_client_render::android_runtime::ImeEvent::Enter => {
-                    let _ = self.text_entry(super::text_entry::TextEntry::Enter);
+                    if self.text_field_focused() {
+                        let _ = self.text_entry(super::text_entry::TextEntry::Enter);
+                    }
                 }
                 horizon_client_render::android_runtime::ImeEvent::Text(text) => {
                     if self.text_field_focused() {
@@ -667,7 +734,9 @@ impl Game<'_> {
             self.player.as_ref().is_some_and(|p| p.flying);
         self.android_touch_controls.swimming = self.player.as_ref().is_some_and(|p| p.swimming);
         self.android_touch_controls.mounted = self.riding.is_some();
-        self.android_touch_controls.sneaking = self.keys.raw(&KeyCode::ShiftLeft);
+        self.android_touch_controls.sneaking = self.keys.raw(&KeyCode::ShiftLeft)
+            || self.android_touch_held.modal_sneak
+            || self.android_touch_held.pad_keys.contains(&KeyCode::ShiftLeft);
         self.android_touch_controls.break_progress = self.android_current_mining_progress();
 
         if self.android_touch_ui.virtual_mouse {
@@ -785,21 +854,38 @@ impl Game<'_> {
         }
 
         // Built-in Android SmartF3 compact HUD overlay (top-left).
+        // Built-in FPS Counter overlay (works both standalone and when fps_overlay.hmod is enabled).
+        if !in_menu
+            && !self.ui.hide_gui
+            && !self.debug
+            && !self.android_touch_controls.settings.mod_smart_f3_enabled
+            && self.android_touch_controls.settings.mod_fps_overlay_enabled
+            && self.player.is_some()
+        {
+            use horizon_client::hud::rgba;
+            let fps_txt = format!("{:.0} FPS", self.fps);
+            let tw = HudBatch::text_width(&self.gui.atlas, &fps_txt);
+            hud.fill(&self.gui.atlas, 4.0, 26.0, tw + 8.0, 14.0, rgba(16, 16, 16, 0xB8));
+            hud.text(&self.gui.atlas, &fps_txt, 8.0, 29.0, rgba(0x7B, 0xE8, 0x8A, 255), true);
+        }
+
+        // Built-in Android SmartF3 compact HUD overlay (fallback until official MIT SmartF3 renders).
         if !in_menu
             && !self.ui.hide_gui
             && !self.debug
             && self.android_touch_controls.settings.mod_smart_f3_enabled
             && let Some(p) = self.player.as_ref()
         {
+            use horizon_client::hud::rgba;
             let x = 4.0;
             let y = 26.0;
             let w = 118.0;
             let h = 44.0;
-            hud.fill(&self.gui.atlas, x, y, w, h, 0xB8101010);
-            hud.fill(&self.gui.atlas, x, y, w, 1.0, 0xFF6E6E6E);
-            hud.fill(&self.gui.atlas, x, y + h - 1.0, w, 1.0, 0xFF282828);
-            hud.fill(&self.gui.atlas, x, y, 1.0, h, 0xFF6E6E6E);
-            hud.fill(&self.gui.atlas, x + w - 1.0, y, 1.0, h, 0xFF282828);
+            hud.fill(&self.gui.atlas, x, y, w, h, rgba(16, 16, 16, 0xB8));
+            hud.fill(&self.gui.atlas, x, y, w, 1.0, rgba(110, 110, 110, 255));
+            hud.fill(&self.gui.atlas, x, y + h - 1.0, w, 1.0, rgba(40, 40, 40, 255));
+            hud.fill(&self.gui.atlas, x, y, 1.0, h, rgba(110, 110, 110, 255));
+            hud.fill(&self.gui.atlas, x + w - 1.0, y, 1.0, h, rgba(40, 40, 40, 255));
             let facing = match (((self.yaw.rem_euclid(360.0)) + 45.0) / 90.0) as i32 % 4 {
                 0 => "S (+Z)",
                 1 => "W (-X)",
@@ -816,78 +902,9 @@ impl Game<'_> {
                 p.position.x, p.position.y, p.position.z
             );
             let l3 = format!("Day {day}  {hour:02}:{min:02}");
-            hud.text(&self.gui.atlas, &l1, x + 4.0, y + 5.0, 0xFF7BE88A, true);
-            hud.text(&self.gui.atlas, &l2, x + 4.0, y + 17.0, 0xFFFFFFFF, true);
-            hud.text(&self.gui.atlas, &l3, x + 4.0, y + 29.0, 0xFFD8D8D8, true);
-        }
-
-        // Built-in Android Corner Minimap (top-right).
-        if !in_menu
-            && !self.ui.hide_gui
-            && self.android_touch_controls.settings.mod_minimap_enabled
-            && let Some(p) = self.player.as_ref()
-        {
-            let size = self
-                .android_touch_controls
-                .settings
-                .mod_minimap_size
-                .clamp(48.0, 120.0);
-            let mx = (hud.width - size - 6.0).max(4.0);
-            let my = 26.0;
-            hud.fill(&self.gui.atlas, mx - 2.0, my - 2.0, size + 4.0, size + 4.0, 0xDD141414);
-            hud.fill(&self.gui.atlas, mx - 2.0, my - 2.0, size + 4.0, 1.0, 0xFF8B8B8B);
-            hud.fill(&self.gui.atlas, mx - 2.0, my + size + 1.0, size + 4.0, 1.0, 0xFF333333);
-            let grid = 14usize;
-            let cell = size / grid as f32;
-            let half = (grid as i32) / 2;
-            let px = p.position.x.floor() as i32;
-            let py = p.position.y.floor() as i32;
-            let pz = p.position.z.floor() as i32;
-            let props = &self.pack.assets.properties;
-            use horizon_world::heightmap::HeightmapState;
-            use horizon_world::worldgen::terrain::TerrainBlockStates;
-            for gz in 0..grid {
-                for gx in 0..grid {
-                    let wx = px + (gx as i32 - half) * 2;
-                    let wz = pz + (gz as i32 - half) * 2;
-                    let sy = self
-                        .world
-                        .world_surface(wx, wz, |s| props.heightmap_state(s).is_air());
-                    let top_state = self.world.block(wx, (sy - 1).max(self.world.bottom_y()), wz);
-                    let hs = props.heightmap_state(top_state);
-                    let delta = (sy - py).clamp(-16, 16);
-                    let shade = (delta * 3) as i32;
-                    let (mut r, mut g, mut b) = if hs.is_air() {
-                        (38i32, 46i32, 62i32)
-                    } else if sy <= 63 {
-                        (44, 108, 188)
-                    } else if sy >= 118 {
-                        (218, 224, 232)
-                    } else if sy >= 94 {
-                        (134, 134, 138)
-                    } else {
-                        (76, 148, 68)
-                    };
-                    r = (r + shade).clamp(0, 255);
-                    g = (g + shade).clamp(0, 255);
-                    b = (b + shade).clamp(0, 255);
-                    let col = 0xFF00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
-                    hud.fill(
-                        &self.gui.atlas,
-                        mx + gx as f32 * cell,
-                        my + gz as f32 * cell,
-                        cell + 0.3,
-                        cell + 0.3,
-                        col,
-                    );
-                }
-            }
-            // Center player dot & North label
-            let pcx = mx + size * 0.5;
-            let pcy = my + size * 0.5;
-            hud.fill(&self.gui.atlas, pcx - 2.0, pcy - 2.0, 4.0, 4.0, 0xFFFF3A3A);
-            hud.fill(&self.gui.atlas, pcx - 1.0, pcy - 1.0, 2.0, 2.0, 0xFFFFFFFF);
-            hud.text(&self.gui.atlas, "N", pcx - 2.5, my + 2.0, 0xFFFFFF55, true);
+            hud.text(&self.gui.atlas, &l1, x + 4.0, y + 5.0, rgba(0x7B, 0xE8, 0x8A, 255), true);
+            hud.text(&self.gui.atlas, &l2, x + 4.0, y + 17.0, rgba(255, 255, 255, 255), true);
+            hud.text(&self.gui.atlas, &l3, x + 4.0, y + 29.0, rgba(0xD8, 0xD8, 0xD8, 255), true);
         }
 
         // Built-in Android Zoom toggle chip (top-right, clear of Jump/Ascend/Sneak buttons).
@@ -896,6 +913,7 @@ impl Game<'_> {
             && self.android_touch_controls.settings.mod_zoom_enabled
             && self.player.is_some()
         {
+            use horizon_client::hud::rgba;
             let zy = if self.android_touch_controls.settings.mod_minimap_enabled {
                 26.0
                     + self
@@ -915,7 +933,11 @@ impl Game<'_> {
                 zy,
                 zw,
                 zh,
-                if on { 0xE02E7D32 } else { 0xB8202020 },
+                if on {
+                    rgba(0x2E, 0x7D, 0x32, 0xE0)
+                } else {
+                    rgba(0x20, 0x20, 0x20, 0xB8)
+                },
             );
             hud.fill(
                 &self.gui.atlas,
@@ -923,9 +945,13 @@ impl Game<'_> {
                 zy,
                 zw,
                 1.0,
-                if on { 0xFF7BE88A } else { 0xFF8B8B8B },
+                if on {
+                    rgba(0x7B, 0xE8, 0x8A, 255)
+                } else {
+                    rgba(0x8B, 0x8B, 0x8B, 255)
+                },
             );
-            hud.fill(&self.gui.atlas, zx, zy + zh - 1.0, zw, 1.0, 0xFF1A1A1A);
+            hud.fill(&self.gui.atlas, zx, zy + zh - 1.0, zw, 1.0, rgba(0x1A, 0x1A, 0x1A, 255));
             let lbl = "Zoom";
             let tw = HudBatch::text_width(&self.gui.atlas, lbl);
             hud.text(
@@ -933,67 +959,69 @@ impl Game<'_> {
                 lbl,
                 zx + ((zw - tw) * 0.5).max(2.0),
                 zy + 5.0,
-                0xFFFFFFFF,
+                rgba(255, 255, 255, 255),
                 true,
             );
         }
 
-        // Title Screen 3D Player standing directly on panorama + Customize... button (Starling-style).
+        // Title Screen 3D Player standing directly on panorama + vanilla Customize... button (Starling-style, no "Playing as...").
         if self
             .title
             .as_ref()
             .is_some_and(|t| matches!(t.mode, horizon_client::title::Mode::Main))
             && hud.width >= 360.0
         {
-            let card_w = 78.0;
-            let card_h = 104.0;
-            let cx = hud.width - card_w - 10.0;
-            let cy = (hud.height * 0.5 - card_h * 0.5).max(24.0);
+            use horizon_client::hud::rgba;
+            let card_w = 88.0;
+            let card_h = 112.0;
+            let cx = hud.width - card_w - 14.0;
+            let cy = (hud.height * 0.5 - card_h * 0.5 + 10.0).max(28.0);
             if self.player_model.is_some() {
                 self.draw_player_preview(
                     hud,
                     cx + 6.0,
                     cy + 14.0,
                     cx + card_w - 6.0,
-                    cy + 74.0,
-                    26.0,
+                    cy + 82.0,
+                    30.0,
                     0.0625,
                 );
             } else {
-                // Styled Steve avatar preview when no world session model is loaded yet.
+                // Proper ABGR Steve avatar preview when no world session model is loaded yet.
                 let ax = cx + card_w * 0.5;
                 let ay = cy + 20.0;
-                hud.fill(&self.gui.atlas, ax - 9.0, ay, 18.0, 18.0, 0xFFC69C72);
-                hud.fill(&self.gui.atlas, ax - 9.0, ay, 18.0, 5.0, 0xFF4A2F1B);
-                hud.fill(&self.gui.atlas, ax - 6.0, ay + 8.0, 3.0, 2.0, 0xFF2A2A5A);
-                hud.fill(&self.gui.atlas, ax + 3.0, ay + 8.0, 3.0, 2.0, 0xFF2A2A5A);
-                hud.fill(&self.gui.atlas, ax - 3.0, ay + 12.0, 6.0, 2.0, 0xFF8A5A3C);
-                hud.fill(&self.gui.atlas, ax - 9.0, ay + 18.0, 18.0, 22.0, 0xFF00A8A8);
-                hud.fill(&self.gui.atlas, ax - 15.0, ay + 18.0, 6.0, 18.0, 0xFF00A8A8);
-                hud.fill(&self.gui.atlas, ax - 15.0, ay + 30.0, 6.0, 6.0, 0xFFC69C72);
-                hud.fill(&self.gui.atlas, ax + 9.0, ay + 18.0, 6.0, 18.0, 0xFF00A8A8);
-                hud.fill(&self.gui.atlas, ax + 9.0, ay + 30.0, 6.0, 6.0, 0xFFC69C72);
-                hud.fill(&self.gui.atlas, ax - 9.0, ay + 40.0, 8.5, 16.0, 0xFF3E4A9E);
-                hud.fill(&self.gui.atlas, ax + 0.5, ay + 40.0, 8.5, 16.0, 0xFF3E4A9E);
+                hud.fill(&self.gui.atlas, ax - 9.0, ay, 18.0, 18.0, rgba(0xC6, 0x9C, 0x72, 255));
+                hud.fill(&self.gui.atlas, ax - 9.0, ay, 18.0, 5.0, rgba(0x4A, 0x2F, 0x1B, 255));
+                hud.fill(&self.gui.atlas, ax - 6.0, ay + 8.0, 3.0, 2.0, rgba(0x2A, 0x2A, 0x5A, 255));
+                hud.fill(&self.gui.atlas, ax + 3.0, ay + 8.0, 3.0, 2.0, rgba(0x2A, 0x2A, 0x5A, 255));
+                hud.fill(&self.gui.atlas, ax - 3.0, ay + 12.0, 6.0, 2.0, rgba(0x8A, 0x5A, 0x3C, 255));
+                hud.fill(&self.gui.atlas, ax - 9.0, ay + 18.0, 18.0, 22.0, rgba(0x00, 0xA8, 0xA8, 255));
+                hud.fill(&self.gui.atlas, ax - 15.0, ay + 18.0, 6.0, 18.0, rgba(0x00, 0xA8, 0xA8, 255));
+                hud.fill(&self.gui.atlas, ax - 15.0, ay + 30.0, 6.0, 6.0, rgba(0xC6, 0x9C, 0x72, 255));
+                hud.fill(&self.gui.atlas, ax + 9.0, ay + 18.0, 6.0, 18.0, rgba(0x00, 0xA8, 0xA8, 255));
+                hud.fill(&self.gui.atlas, ax + 9.0, ay + 30.0, 6.0, 6.0, rgba(0xC6, 0x9C, 0x72, 255));
+                hud.fill(&self.gui.atlas, ax - 9.0, ay + 40.0, 8.5, 16.0, rgba(0x3E, 0x4A, 0x9E, 255));
+                hud.fill(&self.gui.atlas, ax + 0.5, ay + 40.0, 8.5, 16.0, rgba(0x3E, 0x4A, 0x9E, 255));
             }
             let uname = self.options.player_name();
-            let short_u: String = uname.chars().take(12).collect();
+            let short_u: String = uname.chars().take(16).collect();
             let utw = HudBatch::text_width(&self.gui.atlas, &short_u);
             hud.text(
                 &self.gui.atlas,
                 &short_u,
-                cx + ((card_w - utw) * 0.5).max(3.0),
-                cy + 2.0,
-                0xFFFFFFFF,
+                cx + ((card_w - utw) * 0.5).max(2.0),
+                cy + 1.0,
+                rgba(255, 255, 255, 255),
                 true,
             );
-            let (bx, by, bw, bh) = (cx + 4.0, cy + card_h - 22.0, card_w - 8.0, 20.0);
-            hud.fill(&self.gui.atlas, bx, by, bw, bh, 0xFF6F6F6F);
-            hud.fill(&self.gui.atlas, bx, by, bw, 1.0, 0xFFAFAFAF);
-            hud.fill(&self.gui.atlas, bx, by + bh - 1.0, bw, 1.0, 0xFF333333);
-            hud.fill(&self.gui.atlas, bx, by, 1.0, bh, 0xFFAFAFAF);
-            hud.fill(&self.gui.atlas, bx + bw - 1.0, by, 1.0, bh, 0xFF333333);
-            hud.fill(&self.gui.atlas, bx + 1.0, by + 1.0, bw - 2.0, bh - 2.0, 0xFF727272);
+            let (bx, by, bw, bh) = (cx, cy + card_h - 22.0, card_w, 20.0);
+            // Draw clean vanilla-styled bordered button at exact card width.
+            hud.fill(&self.gui.atlas, bx, by, bw, bh, rgba(0x00, 0x00, 0x00, 255));
+            hud.fill(&self.gui.atlas, bx + 1.0, by + 1.0, bw - 2.0, bh - 2.0, rgba(0x6F, 0x6F, 0x6F, 255));
+            hud.fill(&self.gui.atlas, bx + 1.0, by + 1.0, bw - 2.0, 1.0, rgba(0xAA, 0xAA, 0xAA, 255));
+            hud.fill(&self.gui.atlas, bx + 1.0, by + 1.0, 1.0, bh - 2.0, rgba(0xAA, 0xAA, 0xAA, 255));
+            hud.fill(&self.gui.atlas, bx + 1.0, by + bh - 2.0, bw - 2.0, 1.0, rgba(0x55, 0x55, 0x55, 255));
+            hud.fill(&self.gui.atlas, bx + bw - 2.0, by + 1.0, 1.0, bh - 2.0, rgba(0x55, 0x55, 0x55, 255));
             let clbl = "Customize...";
             let ctw = HudBatch::text_width(&self.gui.atlas, clbl);
             hud.text(
@@ -1001,9 +1029,15 @@ impl Game<'_> {
                 clbl,
                 bx + ((bw - ctw) * 0.5).max(2.0),
                 by + 6.0,
-                0xFFFFFFFF,
+                rgba(255, 255, 255, 255),
                 true,
             );
+        }
+
+        if self.screen == Screen::Options
+            && self.ui.options.page() == horizon_client_render::options_ui::Page::Skin
+        {
+            self.draw_starling_skin_screen(hud);
         }
 
         self.android_touch_ui.draw_floating_menu(
@@ -1096,22 +1130,23 @@ impl Game<'_> {
             return true;
         }
 
-        // 3. Chat Helper Bar (↑ ↓ Tab ← → Clipboard)
-        if self.screen == Screen::Chat && self.title.is_none() && touch.phase == TouchPhase::Started
-        {
+        // 3. Chat Helper Bar (↑ ↓ Tab ← → Clipboard) — swallow all phases so no phantom MouseInput::Released leaks into Chat.
+        if self.screen == Screen::Chat && self.title.is_none() {
             for (r, _, key_opt) in chat_helper_rects(gw, gh) {
                 if p_gui[0] >= r[0]
                     && p_gui[0] <= r[0] + r[2]
                     && p_gui[1] >= r[1]
                     && p_gui[1] <= r[1] + r[3]
                 {
-                    if let Some(key) = key_opt {
-                        self.chat_key_code(key, None);
-                    } else {
-                        use horizon_client::clipboard::Clipboard;
-                        let text = self.clipboard.get();
-                        if !text.is_empty() {
-                            self.chat_type(&text);
+                    if touch.phase == TouchPhase::Started {
+                        if let Some(key) = key_opt {
+                            self.chat_key_code(key, None);
+                        } else {
+                            use horizon_client::clipboard::Clipboard;
+                            let text = self.clipboard.get();
+                            if !text.is_empty() {
+                                self.chat_type(&text);
+                            }
                         }
                     }
                     return true;
@@ -1129,11 +1164,11 @@ impl Game<'_> {
                 .is_some_and(|t| matches!(t.mode, horizon_client::title::Mode::Main))
             && gw >= 360.0
         {
-            let card_w = 78.0;
-            let card_h = 104.0;
-            let cx = gw - card_w - 10.0;
-            let cy = (gh * 0.5 - card_h * 0.5).max(24.0);
-            let (bx, by, bw, bh) = (cx + 6.0, cy + card_h - 24.0, card_w - 12.0, 18.0);
+            let card_w = 88.0;
+            let card_h = 112.0;
+            let cx = gw - card_w - 14.0;
+            let cy = (gh * 0.5 - card_h * 0.5 + 10.0).max(28.0);
+            let (bx, by, bw, bh) = (cx, cy + card_h - 22.0, card_w, 20.0);
             if p_gui[0] >= bx && p_gui[0] <= bx + bw && p_gui[1] >= by && p_gui[1] <= by + bh {
                 self.audio.play_button_click();
                 self.open_options_at(true, horizon_client_render::options_ui::Page::Skin);
@@ -1180,6 +1215,13 @@ impl Game<'_> {
                 let _ = self.pad_back();
                 return true;
             }
+        }
+
+        // 4b. Exact Starling 2-column Skin Customization screen (`Page::Skin`).
+        if self.screen == Screen::Options
+            && self.ui.options.page() == horizon_client_render::options_ui::Page::Skin
+        {
+            return self.touch_starling_skin_screen(touch, gw, gh, p_gui);
         }
 
         // 5. In-inventory MCPE overlay buttons (`...` closes inventory, `↓` toggles shift-click)
@@ -1239,7 +1281,17 @@ impl Game<'_> {
                 self.android_release_pad_inputs();
                 return true;
             }
-            if touch.phase == TouchPhase::Started && !self.ui.hide_gui {
+            let started = touch.phase == TouchPhase::Started;
+            let ended = touch.phase == TouchPhase::Ended;
+            self.android_touch_controls
+                .viewport(gw.max(1.0) as u32, gh.max(1.0) as u32);
+            self.android_touch_controls.in_menu = false;
+            self.android_touch_controls.in_inventory = false;
+            if started
+                && !self.ui.hide_gui
+                && self.android_touch_controls.control_at(p_norm).is_none()
+                && self.android_touch_controls.custom_at(p_norm).is_none()
+            {
                 if let Some(slot) =
                     horizon_client_render::android_touch::hotbar_slot(gw, gh, p_gui)
                 {
@@ -1248,12 +1300,6 @@ impl Game<'_> {
                     return true;
                 }
             }
-            let started = touch.phase == TouchPhase::Started;
-            let ended = touch.phase == TouchPhase::Ended;
-            self.android_touch_controls
-                .viewport(gw.max(1.0) as u32, gh.max(1.0) as u32);
-            self.android_touch_controls.in_menu = false;
-            self.android_touch_controls.in_inventory = false;
             let look_delta = self
                 .android_touch_controls
                 .update(touch.id, p_norm, started, ended);
@@ -1261,8 +1307,9 @@ impl Game<'_> {
                 let s = &self.android_touch_controls.settings;
                 let sens = s.sensitivity.clamp(0.1, 3.0) as f64;
                 let sign_y = if s.invert_y { -1.0 } else { 1.0 };
-                let dx = look_delta[0] as f64 * 420.0 * sens;
-                let dy = look_delta[1] as f64 * 420.0 * sens * sign_y;
+                let max_dim = gw.max(gh).max(1.0) as f64;
+                let dx = look_delta[0] as f64 * (gw as f64 / max_dim) * 360.0 * sens;
+                let dy = look_delta[1] as f64 * (gh as f64 / max_dim) * 360.0 * sens * sign_y;
                 self.look_turn(dx, dy);
             }
             self.android_sync_pad_state();
@@ -1271,13 +1318,22 @@ impl Game<'_> {
 
         // 7. Universal vertical touch scrolling + menu touch-to-pointer forwarding
         let recipe_open = self.level.recipe_book.open.iter().any(|&o| o);
-        let scrollable_menu =
-            self.screen != Screen::Inventory || recipe_open;
+        let scrollable_menu = matches!(
+            self.screen,
+            Screen::Options
+                | Screen::Stats
+                | Screen::Chat
+                | Screen::Creative
+                | Screen::Friends
+                | Screen::Social
+                | Screen::ServerLinks
+        ) || self.title.is_some()
+            || recipe_open;
+        let (cox, coy) = Self::creative_origin(&scratch);
         let on_creative_scrollbar = self.screen == Screen::Creative
-            && self.creative_screen.inside_scrollbar(
-                p_gui[0] - (gw - 195.0) * 0.5,
-                p_gui[1] - (gh - 136.0) * 0.5,
-            );
+            && self
+                .creative_screen
+                .inside_scrollbar(p_gui[0] - cox, p_gui[1] - coy);
         // Never turn direct drags on scrollbar thumbs or Options sliders into MouseWheel (prevents inverted scroll).
         let on_native_drag = on_creative_scrollbar
             || (self.screen == Screen::Options && self.ui.options.is_dragging_or_scrolling());
@@ -1398,11 +1454,11 @@ impl Game<'_> {
                             let focused = self.text_field_focused();
                             if focused && !pin_k_open {
                                 let initial = self.android_focused_initial_text();
-                                let is_book = matches!(
+                                let is_multiline = matches!(
                                     self.book,
                                     Some(super::books::BookScreen::Edit { .. })
-                                );
-                                if is_book {
+                                ) || self.sign_edit.is_some();
+                                if is_multiline {
                                     horizon_client_render::android_runtime::ime_show_multiline(
                                         &initial,
                                     );
@@ -1946,7 +2002,15 @@ impl Game<'_> {
         event_loop: &dyn event_loop::EventLoopCtl,
         key: KeyCode,
     ) {
+        if self.text_field_focused()
+            && matches!(key, KeyCode::ShiftLeft | KeyCode::ShiftRight)
+        {
+            self.android_touch_held.modal_shift_once =
+                !self.android_touch_held.modal_shift_once;
+            return;
+        }
         let shift = self.has_shift_down()
+            || self.android_touch_held.modal_shift_once
             || self.android_touch_held.latched_keys.contains(&KeyCode::ShiftLeft)
             || self.android_touch_held.latched_keys.contains(&KeyCode::ShiftRight);
         if self.text_field_focused() {
@@ -1956,6 +2020,7 @@ impl Game<'_> {
                     return;
                 }
                 KeyCode::Enter | KeyCode::NumpadEnter => {
+                    self.android_touch_held.modal_shift_once = false;
                     let _ = self.text_entry(super::text_entry::TextEntry::Enter);
                     return;
                 }
@@ -2005,11 +2070,13 @@ impl Game<'_> {
                     return;
                 }
                 KeyCode::Escape => {
+                    self.android_touch_held.modal_shift_once = false;
                     let _ = self.pad_back();
                     return;
                 }
                 _ => {
                     if let Some(ch) = keycode_to_char_simple(key, shift) {
+                        self.android_touch_held.modal_shift_once = false;
                         let s = ch.to_string();
                         self.ime_commit(&s);
                         return;
@@ -2135,6 +2202,480 @@ impl Game<'_> {
             horizon_client_render::android_runtime::ime_show(&initial);
             self.ime_allowed = true;
         }
+    }
+
+    /// Ensures the local `skins/*.png` list is populated once per session or on folder open.
+    fn ensure_skin_files_loaded(&mut self) {
+        if self.android_touch_held.skin_saved_loaded {
+            return;
+        }
+        self.android_touch_held.skin_saved_loaded = true;
+        let dir = Self::game_dir().join("skins");
+        let mut names = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+                    && let Some(n) = p.file_name().and_then(|s| s.to_str())
+                {
+                    names.push(n.to_owned());
+                }
+            }
+        }
+        names.sort();
+        self.android_touch_held.skin_saved_files = names;
+    }
+
+    /// Exact Starling 2-column geometry for `Skin Customization` (`e9a1wd.jpg`).
+    fn starling_skin_geo(w: f32, h: f32) -> (f32, f32, f32, f32, [f32; 4]) {
+        let total = (w - 26.0).min(480.0).max(220.0);
+        let preview = (total * 0.33).floor().max(64.0);
+        let left = ((w - total) * 0.5).max(4.0);
+        let right_w = (total - preview - 12.0).max(120.0);
+        let right_x = left + preview + 12.0;
+        let bottom = (h - 59.0).max(60.0);
+        (left, preview, right_x, right_w, [left, 33.0, left + preview, bottom])
+    }
+
+    fn draw_skin_btn(
+        hud: &mut HudBatch,
+        atlas: &horizon_client::hud::HudAtlas,
+        rect: [f32; 4],
+        label: &str,
+        text_color: u32,
+        enabled: bool,
+    ) {
+        use horizon_client::hud::rgba;
+        let [bx, by, bw, bh] = rect;
+        hud.fill(atlas, bx, by, bw, bh, rgba(0, 0, 0, 255));
+        if enabled {
+            hud.fill(atlas, bx + 1.0, by + 1.0, bw - 2.0, bh - 2.0, rgba(0x6F, 0x6F, 0x6F, 255));
+            hud.fill(atlas, bx + 1.0, by + 1.0, bw - 2.0, 1.0, rgba(0xAA, 0xAA, 0xAA, 255));
+            hud.fill(atlas, bx + 1.0, by + 1.0, 1.0, bh - 2.0, rgba(0xAA, 0xAA, 0xAA, 255));
+            hud.fill(atlas, bx + 1.0, by + bh - 2.0, bw - 2.0, 1.0, rgba(0x55, 0x55, 0x55, 255));
+            hud.fill(atlas, bx + bw - 2.0, by + 1.0, 1.0, bh - 2.0, rgba(0x55, 0x55, 0x55, 255));
+        } else {
+            hud.fill(atlas, bx + 1.0, by + 1.0, bw - 2.0, bh - 2.0, rgba(0x28, 0x28, 0x28, 255));
+            hud.fill(atlas, bx + 1.0, by + 1.0, bw - 2.0, 1.0, rgba(0x45, 0x45, 0x45, 255));
+        }
+        let max_chars = ((bw - 8.0) / 5.5).max(4.0) as usize;
+        let shown: String = label.chars().take(max_chars).collect();
+        let tw = HudBatch::text_width(atlas, &shown);
+        let col = if enabled { text_color } else { rgba(0x90, 0x90, 0x90, 255) };
+        hud.text(
+            atlas,
+            &shown,
+            bx + ((bw - tw) * 0.5).max(3.0),
+            by + (bh - 8.0) * 0.5,
+            col,
+            enabled,
+        );
+    }
+
+    /// Exact Starling 2-column `Skin Customization` screen (`e9a1wd.jpg`).
+    fn draw_starling_skin_screen(&mut self, hud: &mut HudBatch) {
+        use horizon_client::hud::rgba;
+        self.ensure_skin_files_loaded();
+        let (w, h) = (hud.width, hud.height);
+        let (left, preview, right_x, right_w, pr) = Self::starling_skin_geo(w, h);
+
+        // Dark backdrop + classic header/footer separators covering the flat vanilla Page::Skin.
+        hud.fill(&self.gui.atlas, 0.0, 0.0, w, h, rgba(16, 16, 16, 185));
+        hud.fill(&self.gui.atlas, 0.0, 31.0, w, 1.0, rgba(110, 110, 110, 180));
+        hud.fill(&self.gui.atlas, 0.0, h - 32.0, w, 1.0, rgba(110, 110, 110, 180));
+
+        // Centered header title.
+        let title = "Skin Customization";
+        let ttw = HudBatch::text_width(&self.gui.atlas, title);
+        hud.text(
+            &self.gui.atlas,
+            title,
+            (w - ttw) * 0.5,
+            12.0,
+            rgba(255, 255, 255, 255),
+            true,
+        );
+
+        // Left column: dark bordered 3D player preview box + Auto-rotate button.
+        hud.fill(&self.gui.atlas, pr[0], pr[1], pr[2] - pr[0], pr[3] - pr[1], rgba(0x88, 0x88, 0x88, 255));
+        hud.fill(
+            &self.gui.atlas,
+            pr[0] + 1.0,
+            pr[1] + 1.0,
+            (pr[2] - pr[0] - 2.0).max(0.0),
+            (pr[3] - pr[1] - 2.0).max(0.0),
+            rgba(0x18, 0x18, 0x18, 255),
+        );
+        let size = ((pr[2] - pr[0]) * 0.68).min((pr[3] - pr[1]) * 0.43).max(16.0);
+        if self.player_model.is_some() {
+            self.draw_player_preview(hud, pr[0] + 2.0, pr[1] + 2.0, pr[2] - 2.0, pr[3] - 2.0, size, 0.0625);
+        } else {
+            let ax = (pr[0] + pr[2]) * 0.5;
+            let ay = (pr[1] + pr[3]) * 0.5 - 32.0;
+            hud.fill(&self.gui.atlas, ax - 10.0, ay, 20.0, 20.0, rgba(0xC6, 0x9C, 0x72, 255));
+            hud.fill(&self.gui.atlas, ax - 10.0, ay, 20.0, 6.0, rgba(0x4A, 0x2F, 0x1B, 255));
+            hud.fill(&self.gui.atlas, ax - 7.0, ay + 9.0, 3.0, 2.0, rgba(0x2A, 0x2A, 0x5A, 255));
+            hud.fill(&self.gui.atlas, ax + 4.0, ay + 9.0, 3.0, 2.0, rgba(0x2A, 0x2A, 0x5A, 255));
+            hud.fill(&self.gui.atlas, ax - 4.0, ay + 13.0, 8.0, 2.0, rgba(0x8A, 0x5A, 0x3C, 255));
+            hud.fill(&self.gui.atlas, ax - 10.0, ay + 20.0, 20.0, 24.0, rgba(0x00, 0xA8, 0xA8, 255));
+            hud.fill(&self.gui.atlas, ax - 16.0, ay + 20.0, 6.0, 20.0, rgba(0x00, 0xA8, 0xA8, 255));
+            hud.fill(&self.gui.atlas, ax - 16.0, ay + 34.0, 6.0, 6.0, rgba(0xC6, 0x9C, 0x72, 255));
+            hud.fill(&self.gui.atlas, ax + 10.0, ay + 20.0, 6.0, 20.0, rgba(0x00, 0xA8, 0xA8, 255));
+            hud.fill(&self.gui.atlas, ax + 10.0, ay + 34.0, 6.0, 6.0, rgba(0xC6, 0x9C, 0x72, 255));
+            hud.fill(&self.gui.atlas, ax - 10.0, ay + 44.0, 9.5, 18.0, rgba(0x3E, 0x4A, 0x9E, 255));
+            hud.fill(&self.gui.atlas, ax + 0.5, ay + 44.0, 9.5, 18.0, rgba(0x3E, 0x4A, 0x9E, 255));
+        }
+        let rot_lbl = if self.android_touch_held.skin_auto_rotate {
+            "Auto-rotate: ON"
+        } else {
+            "Auto-rotate: OFF"
+        };
+        Self::draw_skin_btn(
+            hud,
+            &self.gui.atlas,
+            [left, h - 55.0, preview, 20.0],
+            rot_lbl,
+            rgba(255, 255, 255, 255),
+            true,
+        );
+
+        // Right column: Skins | Capes tabs.
+        let gap = 8.0;
+        let half_w = (right_w - gap) * 0.5;
+        let white = rgba(255, 255, 255, 255);
+        let green = rgba(0x55, 0xFF, 0x55, 255);
+        let gray = rgba(0xC0, 0xC0, 0xC0, 255);
+        Self::draw_skin_btn(
+            hud,
+            &self.gui.atlas,
+            [right_x, 33.0, half_w, 20.0],
+            "Skins",
+            if !self.android_touch_held.skin_tab_capes { green } else { white },
+            true,
+        );
+        Self::draw_skin_btn(
+            hud,
+            &self.gui.atlas,
+            [right_x + half_w + gap, 33.0, half_w, 20.0],
+            "Capes",
+            if self.android_touch_held.skin_tab_capes { green } else { white },
+            true,
+        );
+
+        // Scrollable right area.
+        let area_top = 58.0;
+        let area_bot = h - 34.0;
+        let area_h = (area_bot - area_top).max(20.0);
+        let col_w = (right_w - 10.0 - gap) * 0.5;
+        let sx = right_x;
+        let scroll = self.android_touch_held.skin_scroll;
+        let mut cy = area_top + 4.0 - scroll;
+
+        let draw_row_visible = |y: f32, rh: f32| y + rh > area_top && y < area_bot;
+        let max_y;
+
+        if !self.android_touch_held.skin_tab_capes {
+            let playing = format!("Playing as {}", self.options.player_name());
+            let ptw = HudBatch::text_width(&self.gui.atlas, &playing);
+            if draw_row_visible(cy, 12.0) {
+                hud.text(&self.gui.atlas, &playing, sx + ((right_w - 10.0 - ptw) * 0.5).max(0.0), cy, gray, true);
+            }
+            cy += 16.0;
+            // Default | Model: Classic/Slim
+            let is_default = self.android_touch_held.skin_selected.is_none();
+            if draw_row_visible(cy, 20.0) {
+                Self::draw_skin_btn(hud, &self.gui.atlas, [sx, cy, col_w, 20.0], "Default", if is_default { green } else { white }, true);
+                let model_lbl = if self.android_touch_held.skin_model_slim { "Model: Slim" } else { "Model: Classic" };
+                Self::draw_skin_btn(hud, &self.gui.atlas, [sx + col_w + gap, cy, col_w, 20.0], model_lbl, white, !is_default);
+            }
+            cy += 24.0;
+            // Import Skin... | Ely.by Skins: ON/OFF
+            if draw_row_visible(cy, 20.0) {
+                Self::draw_skin_btn(hud, &self.gui.atlas, [sx, cy, col_w, 20.0], "Import Skin...", white, true);
+                let ely_lbl = if self.android_touch_held.skin_ely_enabled { "Ely.by Skins: ON" } else { "Ely.by Skins: OFF" };
+                Self::draw_skin_btn(hud, &self.gui.atlas, [sx + col_w + gap, cy, col_w, 20.0], ely_lbl, white, true);
+            }
+            cy += 26.0;
+            // Info lines (matching e9a1wd.jpg).
+            let saved_note = if self.android_touch_held.skin_saved_files.is_empty() {
+                "No saved skins. Import a 64x64 or 64x32 PNG.".to_owned()
+            } else {
+                format!("Saved skins ({}): tap a file below.", self.android_touch_held.skin_saved_files.len())
+            };
+            for line in [
+                saved_note.as_str(),
+                "Ely.by Skins: a player without a skin shows the one",
+                "their name has on ely.by (yours too, on Default)",
+            ] {
+                if draw_row_visible(cy, 10.0) {
+                    let ltw = HudBatch::text_width(&self.gui.atlas, line);
+                    hud.text(&self.gui.atlas, line, sx + ((right_w - 10.0 - ltw) * 0.5).max(0.0), cy, gray, false);
+                }
+                cy += 11.0;
+            }
+            cy += 4.0;
+            // Saved PNG skins (if any in skins/ folder).
+            let files = self.android_touch_held.skin_saved_files.clone();
+            for chunk in files.chunks(2) {
+                if draw_row_visible(cy, 20.0) {
+                    for (ci, name) in chunk.iter().enumerate() {
+                        let active = self.android_touch_held.skin_selected.as_deref() == Some(name.as_str());
+                        let label = name.strip_suffix(".png").unwrap_or(name);
+                        Self::draw_skin_btn(
+                            hud,
+                            &self.gui.atlas,
+                            [sx + ci as f32 * (col_w + gap), cy, col_w, 20.0],
+                            label,
+                            if active { green } else { white },
+                            true,
+                        );
+                    }
+                }
+                cy += 24.0;
+            }
+            // 2-column vanilla skin part toggles wired directly to self.settings.file & main_hand_left.
+            let parts: [(&str, &str); 7] = [
+                ("modelPart_cape", "Cape"),
+                ("modelPart_jacket", "Jacket"),
+                ("modelPart_left_sleeve", "Left Sleeve"),
+                ("modelPart_right_sleeve", "Right Sleeve"),
+                ("modelPart_left_pants_leg", "Left Pants Leg"),
+                ("modelPart_right_pants_leg", "Right Pants Leg"),
+                ("modelPart_hat", "Hat"),
+            ];
+            let mut idx = 0usize;
+            while idx < parts.len() + 1 {
+                if draw_row_visible(cy, 20.0) {
+                    for ci in 0..2 {
+                        let i = idx + ci;
+                        let bx = sx + ci as f32 * (col_w + gap);
+                        if i < parts.len() {
+                            let (key, name) = parts[i];
+                            let on = self.settings.file.bool(key);
+                            let lbl = format!("{name}: {}", if on { "ON" } else { "OFF" });
+                            Self::draw_skin_btn(hud, &self.gui.atlas, [bx, cy, col_w, 20.0], &lbl, white, true);
+                        } else if i == parts.len() {
+                            let lbl = if self.settings.main_hand_left { "Main Hand: Left" } else { "Main Hand: Right" };
+                            Self::draw_skin_btn(hud, &self.gui.atlas, [bx, cy, col_w, 20.0], lbl, white, true);
+                        }
+                    }
+                }
+                cy += 24.0;
+                idx += 2;
+            }
+            max_y = (cy + scroll) - (area_top + 4.0);
+        } else {
+            // Capes tab.
+            let playing = format!("Capes for {}", self.options.player_name());
+            let ptw = HudBatch::text_width(&self.gui.atlas, &playing);
+            hud.text(&self.gui.atlas, &playing, sx + ((right_w - 10.0 - ptw) * 0.5).max(0.0), cy, gray, true);
+            cy += 18.0;
+            let acc_on = self.android_touch_held.skin_cape_mode == 0;
+            Self::draw_skin_btn(hud, &self.gui.atlas, [sx, cy, col_w, 20.0], "Account Cape", if acc_on { green } else { white }, true);
+            Self::draw_skin_btn(hud, &self.gui.atlas, [sx + col_w + gap, cy, col_w, 20.0], "Hidden", if !acc_on { green } else { white }, true);
+            cy += 28.0;
+            let note = "Place custom cape PNGs inside the skins/ folder.";
+            let ntw = HudBatch::text_width(&self.gui.atlas, note);
+            hud.text(&self.gui.atlas, note, sx + ((right_w - 10.0 - ntw) * 0.5).max(0.0), cy, gray, false);
+            max_y = area_h;
+        }
+
+        // Scrollbar on the right edge of the scrollable panel (matching e9a1wd.jpg).
+        let bar_x = right_x + right_w - 4.0;
+        hud.fill(&self.gui.atlas, bar_x, area_top, 4.0, area_h, rgba(0, 0, 0, 180));
+        let max_scroll = (max_y - area_h).max(0.0);
+        self.android_touch_held.skin_scroll = scroll.clamp(0.0, max_scroll);
+        let thumb_h = if max_scroll > 0.0 {
+            (area_h * area_h / max_y).clamp(18.0, area_h)
+        } else {
+            area_h
+        };
+        let thumb_y = if max_scroll > 0.0 {
+            area_top + (area_h - thumb_h) * (self.android_touch_held.skin_scroll / max_scroll)
+        } else {
+            area_top
+        };
+        hud.fill(&self.gui.atlas, bar_x, thumb_y, 4.0, thumb_h, rgba(0xE8, 0xE8, 0xE8, 255));
+
+        // Footer bar: Open Skin Folder | Done.
+        let fw = ((w - 24.0) * 0.5).clamp(100.0, 150.0);
+        let fx = (w - (fw * 2.0 + 8.0)) * 0.5;
+        let fy = h - 27.0;
+        Self::draw_skin_btn(hud, &self.gui.atlas, [fx, fy, fw, 20.0], "Open Skin Folder", white, true);
+        Self::draw_skin_btn(hud, &self.gui.atlas, [fx + fw + 8.0, fy, fw, 20.0], "Done", white, true);
+    }
+
+    /// Touch handler for the exact Starling 2-column `Skin Customization` screen (`e9a1wd.jpg`).
+    fn touch_starling_skin_screen(&mut self, touch: Touch, gw: f32, gh: f32, p: [f32; 2]) -> bool {
+        let (left, preview, right_x, right_w, _) = Self::starling_skin_geo(gw, gh);
+        let gap = 8.0;
+        let half_w = (right_w - gap) * 0.5;
+        let col_w = (right_w - 10.0 - gap) * 0.5;
+        let area_top = 58.0;
+        let area_bot = gh - 34.0;
+        let in_r = |r: [f32; 4]| p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3];
+
+        // Vertical scroll inside right panel.
+        if touch.phase == TouchPhase::Started && p[0] >= right_x && p[0] <= right_x + right_w && p[1] >= area_top && p[1] <= area_bot {
+            self.android_touch_held.skin_scroll_touch = Some((touch.id, p[1], p[1], false));
+            return true;
+        }
+        if touch.phase == TouchPhase::Moved
+            && let Some((id, start_y, last_y, mut scrolling)) = self.android_touch_held.skin_scroll_touch
+            && id == touch.id
+        {
+            if !scrolling && (p[1] - start_y).abs() > 8.0 {
+                scrolling = true;
+            }
+            if scrolling {
+                let dy = last_y - p[1];
+                self.android_touch_held.skin_scroll = (self.android_touch_held.skin_scroll + dy).max(0.0);
+            }
+            self.android_touch_held.skin_scroll_touch = Some((id, start_y, p[1], scrolling));
+            return true;
+        }
+        if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled)
+            && let Some((id, _, _, scrolling)) = self.android_touch_held.skin_scroll_touch.take()
+            && id == touch.id
+            && scrolling
+        {
+            return true;
+        }
+        if touch.phase != TouchPhase::Started && touch.phase != TouchPhase::Ended {
+            return true;
+        }
+        if touch.phase == TouchPhase::Started {
+            // Immediate buttons outside the scrollable list.
+            if in_r([left, gh - 55.0, preview, 20.0]) {
+                self.android_touch_held.skin_auto_rotate = !self.android_touch_held.skin_auto_rotate;
+                self.audio.play_button_click();
+                return true;
+            }
+            if in_r([right_x, 33.0, half_w, 20.0]) {
+                self.android_touch_held.skin_tab_capes = false;
+                self.android_touch_held.skin_scroll = 0.0;
+                self.audio.play_button_click();
+                return true;
+            }
+            if in_r([right_x + half_w + gap, 33.0, half_w, 20.0]) {
+                self.android_touch_held.skin_tab_capes = true;
+                self.android_touch_held.skin_scroll = 0.0;
+                self.audio.play_button_click();
+                return true;
+            }
+            let fw = ((gw - 24.0) * 0.5).clamp(100.0, 150.0);
+            let fx = (gw - (fw * 2.0 + 8.0)) * 0.5;
+            let fy = gh - 27.0;
+            if in_r([fx, fy, fw, 20.0]) {
+                self.audio.play_button_click();
+                self.android_touch_held.skin_saved_loaded = false;
+                let _ = std::fs::create_dir_all(Self::game_dir().join("skins"));
+                let _ = horizon_client_render::android_runtime::open_documents("skins");
+                return true;
+            }
+            if in_r([fx + fw + 8.0, fy, fw, 20.0]) {
+                self.audio.play_button_click();
+                let _ = self.pad_back();
+                return true;
+            }
+            return true;
+        }
+        // TouchPhase::Ended (non-scroll tap) inside scrollable right area.
+        if !(p[0] >= right_x && p[0] <= right_x + right_w && p[1] >= area_top && p[1] <= area_bot) {
+            return true;
+        }
+        let sx = right_x;
+        let mut cy = area_top + 4.0 - self.android_touch_held.skin_scroll;
+        if !self.android_touch_held.skin_tab_capes {
+            cy += 16.0;
+            // Default | Model
+            if in_r([sx, cy, col_w, 20.0]) {
+                self.android_touch_held.skin_selected = None;
+                self.audio.play_button_click();
+                return true;
+            }
+            if in_r([sx + col_w + gap, cy, col_w, 20.0]) && self.android_touch_held.skin_selected.is_some() {
+                self.android_touch_held.skin_model_slim = !self.android_touch_held.skin_model_slim;
+                self.audio.play_button_click();
+                return true;
+            }
+            cy += 24.0;
+            // Import Skin... | Ely.by Skins
+            if in_r([sx, cy, col_w, 20.0]) {
+                self.audio.play_button_click();
+                self.android_touch_held.skin_saved_loaded = false;
+                let _ = std::fs::create_dir_all(Self::game_dir().join("skins"));
+                let _ = horizon_client_render::android_runtime::open_documents("skins");
+                return true;
+            }
+            if in_r([sx + col_w + gap, cy, col_w, 20.0]) {
+                self.android_touch_held.skin_ely_enabled = !self.android_touch_held.skin_ely_enabled;
+                self.audio.play_button_click();
+                return true;
+            }
+            cy += 26.0 + 33.0 + 4.0;
+            // Saved PNG skins
+            let files = self.android_touch_held.skin_saved_files.clone();
+            for chunk in files.chunks(2) {
+                for (ci, name) in chunk.iter().enumerate() {
+                    if in_r([sx + ci as f32 * (col_w + gap), cy, col_w, 20.0]) {
+                        self.android_touch_held.skin_selected = Some(name.clone());
+                        self.audio.play_button_click();
+                        return true;
+                    }
+                }
+                cy += 24.0;
+            }
+            // 2-column modelPart_* + Main Hand toggles
+            let parts = [
+                "modelPart_cape",
+                "modelPart_jacket",
+                "modelPart_left_sleeve",
+                "modelPart_right_sleeve",
+                "modelPart_left_pants_leg",
+                "modelPart_right_pants_leg",
+                "modelPart_hat",
+            ];
+            let mut idx = 0usize;
+            while idx < parts.len() + 1 {
+                for ci in 0..2 {
+                    let i = idx + ci;
+                    let bx = sx + ci as f32 * (col_w + gap);
+                    if in_r([bx, cy, col_w, 20.0]) {
+                        if i < parts.len() {
+                            let cur = self.settings.file.bool(parts[i]);
+                            self.settings.file.set(
+                                parts[i],
+                                horizon_client::options_file::V::Bool(!cur),
+                            );
+                        } else if i == parts.len() {
+                            self.settings.main_hand_left = !self.settings.main_hand_left;
+                        }
+                        self.settings.save(&Self::options_path());
+                        self.apply_settings();
+                        self.audio.play_button_click();
+                        return true;
+                    }
+                }
+                cy += 24.0;
+                idx += 2;
+            }
+        } else {
+            cy += 18.0;
+            if in_r([sx, cy, col_w, 20.0]) {
+                self.android_touch_held.skin_cape_mode = 0;
+                self.audio.play_button_click();
+                return true;
+            }
+            if in_r([sx + col_w + gap, cy, col_w, 20.0]) {
+                self.android_touch_held.skin_cape_mode = 1;
+                self.audio.play_button_click();
+                return true;
+            }
+        }
+        true
     }
 }
 

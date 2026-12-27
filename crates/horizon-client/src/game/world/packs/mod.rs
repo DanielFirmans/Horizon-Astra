@@ -46,6 +46,7 @@ pub fn open_folder(dir: &Path) {
             "screenshots" => "screenshots",
             "datapacks" => "saves",
             "saves" => "saves",
+            "skins" => "skins",
             "logs" | "crash-reports" | "reports" => "reports",
             _ => "root",
         };
