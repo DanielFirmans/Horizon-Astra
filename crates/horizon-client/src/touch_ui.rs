@@ -3198,19 +3198,30 @@ impl TouchUi {
             18.0,
             accent_hi,
         );
-        ui.text(
+        let badge_w = 100.0;
+        let badge_r = [dx + dw - 256.0, dy + 11.0, badge_w, 26.0];
+        let show_badge = badge_r[0] > dx + 190.0;
+        let header_right = if show_badge {
+            badge_r[0] - 8.0
+        } else {
+            dx + dw - 156.0
+        };
+        let header_txt_w = (header_right - (dx + 52.0)).max(60.0);
+        ui.text_clipped(
             Face::SemiBold,
             14.5,
             dx + 52.0,
             dy + 7.0,
+            header_txt_w,
             text_c,
             "Horizon Control Hub",
         );
-        ui.text(
+        ui.text_clipped(
             Face::Regular,
-            10.8,
+            10.2,
             dx + 52.0,
-            dy + 25.0,
+            dy + 26.0,
+            header_txt_w,
             muted_c,
             "Touch controls, virtual mouse & HUD layout",
         );
@@ -3221,9 +3232,7 @@ impl TouchUi {
         } else {
             "GoyControl HUD"
         };
-        let badge_w = 100.0;
-        let badge_r = [dx + dw - 256.0, dy + 11.0, badge_w, 26.0];
-        if badge_r[0] > dx + 210.0 {
+        if show_badge {
             ui.rounded(
                 badge_r[0], badge_r[1], badge_r[2], badge_r[3], 8.0, card_sel,
             );
@@ -3276,7 +3285,7 @@ impl TouchUi {
         // Scrollable Right Content Panel with scissor clip and tab transition slide
         let tab_slide = (1.0 - tab_ease) * 14.0;
         let content_height = match self.hub_tab {
-            0 => 632.0,
+            0 => 648.0,
             1 => 368.0,
             2 => 410.0,
             3 => 242.0,
@@ -3298,8 +3307,15 @@ impl TouchUi {
             let row_h = 46.0;
             ui.rounded(cx, ry, cw, row_h, 8.0, card_bg);
             ui.stroke_rounded(cx, ry, cw, row_h, 8.0, 2.0, border_c);
-            ui.text(Face::SemiBold, 12.2, cx + 14.0, ry + 5.0, text_c, title);
-            ui.text(Face::Regular, 10.5, cx + 14.0, ry + 24.0, muted_c, sub);
+            let max_txt_w = if on.is_some() {
+                (cw - 84.0).max(40.0)
+            } else if right_badge.is_some() {
+                (cw - 94.0).max(40.0)
+            } else {
+                (cw - 42.0).max(40.0)
+            };
+            ui.text_clipped(Face::SemiBold, 11.6, cx + 14.0, ry + 5.0, max_txt_w, text_c, title);
+            ui.text_clipped(Face::Regular, 9.8, cx + 14.0, ry + 24.0, max_txt_w, muted_c, sub);
             if let Some(state) = on {
                 ui.m3_switch(cx + cw - 62.0, ry + 9.0, state);
             } else if let Some(badge) = right_badge {
@@ -3545,19 +3561,22 @@ impl TouchUi {
                 ui.rounded(cx, send_y, cw, 44.0, 11.0, card_sel);
                 ui.border(cx, send_y, cw, 44.0, 11.0, accent);
                 ui.icon(Icon::Gamepad, cx + 12.0, send_y + 13.0, 18.0, accent_hi);
-                ui.text(
+                let send_txt_w = (cw - 64.0).max(40.0);
+                ui.text_clipped(
                     Face::SemiBold,
                     10.8,
                     cx + 38.0,
                     send_y + 6.0,
+                    send_txt_w,
                     text_c,
                     "Send Key (Keyboard / Mouse / Action)",
                 );
-                ui.text(
+                ui.text_clipped(
                     Face::Regular,
                     8.8,
                     cx + 38.0,
                     send_y + 23.0,
+                    send_txt_w,
                     muted_c,
                     "Fast access: open 104-key PC keyboard, mouse buttons, scroll & actions",
                 );
@@ -4197,19 +4216,22 @@ impl TouchUi {
                 ui.rounded(cx, send_y, cw, 40.0, 10.0, card_sel);
                 ui.border(cx, send_y, cw, 40.0, 10.0, accent);
                 ui.icon(Icon::Gamepad, cx + 12.0, send_y + 11.0, 18.0, accent_hi);
-                ui.text(
+                let send_txt_w = (cw - 64.0).max(40.0);
+                ui.text_clipped(
                     Face::SemiBold,
                     10.8,
                     cx + 38.0,
                     send_y + 5.0,
+                    send_txt_w,
                     text_c,
                     "Send Custom Input (Keyboard / Mouse / Action)",
                 );
-                ui.text(
+                ui.text_clipped(
                     Face::Regular,
                     8.8,
                     cx + 38.0,
                     send_y + 21.0,
+                    send_txt_w,
                     muted_c,
                     "Open 104-key PC keyboard, mouse buttons, scroll wheel & actions",
                 );

@@ -103,6 +103,15 @@ pub unsafe fn initialize(
             )?;
             env.call_method(&edit, "setInputType", "(I)V", &[JValue::Int(0x20001)])?;
             env.call_method(&edit, "setImeOptions", "(I)V", &[JValue::Int(0x12000000)])?;
+            if let Err(err) = env.call_method(
+                &activity,
+                "attachImeSendAction",
+                "(Landroid/widget/EditText;)V",
+                &[JValue::Object(&edit)],
+            ) {
+                let _ = env.exception_clear();
+                log::warn!("attachImeSendAction unavailable: {err}");
+            }
             env.call_method(&edit, "setAlpha", "(F)V", &[JValue::Float(0.0)])?;
             env.call_method(&edit, "setSaveEnabled", "(Z)V", &[JValue::Bool(0)])?;
             env.call_method(&edit, "setFocusableInTouchMode", "(Z)V", &[JValue::Bool(1)])?;
@@ -345,6 +354,15 @@ impl Ui {
             Command::Screen(immersive, avoid) => {
                 self.avoid_cutout.store(avoid, Ordering::Release);
                 self.immersive.store(immersive, Ordering::Release);
+                if let Err(err) = env.call_method(
+                    &self.activity,
+                    "setImmersiveEnabled",
+                    "(Z)V",
+                    &[JValue::Bool(u8::from(immersive))],
+                ) {
+                    let _ = env.exception_clear();
+                    log::warn!("setImmersiveEnabled unavailable: {err}");
+                }
                 if let Err(error) = self.apply_screen(env, immersive) {
                     let _ = env.exception_clear();
                     log::warn!("Android screen preferences: {error}");
@@ -481,18 +499,24 @@ impl Ui {
                 }
             }
             Command::Show(text, secret, multiline) => {
-                let input_type = if secret {
-                    0x80081
+                let (input_type, ime_options) = if secret {
+                    (0x80081, 0x12000006)
                 } else if multiline {
-                    0x20001
+                    (0x20001, 0x12000000)
                 } else {
-                    0x00001
+                    (0x00001, 0x12000004)
                 };
                 env.call_method(
                     &self.edit,
                     "setInputType",
                     "(I)V",
                     &[JValue::Int(input_type)],
+                )?;
+                env.call_method(
+                    &self.edit,
+                    "setImeOptions",
+                    "(I)V",
+                    &[JValue::Int(ime_options)],
                 )?;
                 let s = JObject::from(env.new_string(&text)?);
                 env.call_method(
@@ -880,4 +904,19 @@ pub fn refresh_bounds() {
     {
         ui.enqueue(Command::Bounds);
     }
+}
+
+static PENDING_ENTER: AtomicBool = AtomicBool::new(false);
+
+pub fn clear_enter() {
+    PENDING_ENTER.store(false, Ordering::Release);
+}
+
+pub fn take_enter() -> bool {
+    PENDING_ENTER.swap(false, Ordering::AcqRel)
+}
+
+#[unsafe(export_name = "Java_dev_horizon_android_HorizonActivity_nativeImeSend")]
+pub extern "system" fn native_ime_send(_env: JNIEnv<'_>, _this: JObject<'_>) {
+    PENDING_ENTER.store(true, Ordering::Release);
 }

@@ -3289,8 +3289,18 @@ impl PackPost {
         let features = device.features();
         let formats: [wgpu::TextureFormat; BUFFERS] = std::array::from_fn(|i| {
             let f = post.config.buffers[i].format;
-            snorm_format(f, features, adapter)
-                .unwrap_or_else(|| target_format(f, features, adapter))
+            let resolved = snorm_format(f, features, adapter)
+                .unwrap_or_else(|| target_format(f, features, adapter));
+            if cfg!(target_os = "android") {
+                match resolved {
+                    wgpu::TextureFormat::Rgba32Float => wgpu::TextureFormat::Rgba16Float,
+                    wgpu::TextureFormat::Rg32Float => wgpu::TextureFormat::Rg16Float,
+                    wgpu::TextureFormat::R32Float => wgpu::TextureFormat::R16Float,
+                    other => other,
+                }
+            } else {
+                resolved
+            }
         });
         let sky_clear = Some(&post.config.buffers[0])
             .filter(|b| b.clear)
@@ -3322,7 +3332,11 @@ impl PackPost {
             notes.push("size.buffer.colortex0: colortex0 keeps the render size".into());
         }
         let textures = pack_textures::upload(device, queue, post.textures, &mut notes);
-        let shadow_config = post.config.shadow.clone();
+        let mut shadow_config = post.config.shadow.clone();
+        if cfg!(target_os = "android") {
+            shadow_config.resolution = shadow_config.resolution.min(1024);
+            shadow_config.distance = shadow_config.distance.min(80.0);
+        }
         let noise_size = post.config.noise_resolution.unwrap_or(256);
         let half_lives = post.config.half_lives;
         for (name, ticks) in horizon_shaders::HALF_LIVES.iter().zip(half_lives) {
@@ -3356,7 +3370,17 @@ impl PackPost {
         let shadow_formats: Option<[wgpu::TextureFormat; SHADOW_COLORS]> =
             post.shadow_pass.then(|| {
                 std::array::from_fn(|n| {
-                    target_format(shadow_config.colors[n].format, features, adapter)
+                    let f = target_format(shadow_config.colors[n].format, features, adapter);
+                    if cfg!(target_os = "android") {
+                        match f {
+                            wgpu::TextureFormat::Rgba32Float => wgpu::TextureFormat::Rgba16Float,
+                            wgpu::TextureFormat::Rg32Float => wgpu::TextureFormat::Rg16Float,
+                            wgpu::TextureFormat::R32Float => wgpu::TextureFormat::R16Float,
+                            other => other,
+                        }
+                    } else {
+                        f
+                    }
                 })
             });
         let shadow_space: [wgpu::TextureFormat; BUFFERS] = std::array::from_fn(|i| {
@@ -6496,8 +6520,8 @@ impl PackPost {
         frame: &super::Frame,
         mods: Option<&super::world_primitives::WorldPrimitives>,
     ) {
-        // Opt-in only (`horizon-graphics.txt` shadowCache). Off: always redraw, drop any cache.
-        if !frame.shadow_cache {
+        // Opt-in on PC (`horizon-graphics.txt` shadowCache), automatic on Android for mobile GPU frame pacing.
+        if !frame.shadow_cache && !cfg!(target_os = "android") {
             self.shadow_cache = ShadowCache::default();
             self.draw_shadow_pass(device, queue, encoder, terrain, mods);
             return;
@@ -6673,16 +6697,35 @@ impl PackPost {
             color.mipmap.hash(&mut hasher);
         }
         let shadow_settings_hash = hasher.finish();
-        let shadow_uniforms_hash = self.shadow_uniforms_hash();
+        let shadow_uniforms_hash = if cfg!(target_os = "android") {
+            0
+        } else {
+            self.shadow_uniforms_hash()
+        };
+        let quantize = |a: f32| {
+            if cfg!(target_os = "android") {
+                (a * 4.0).round() / 4.0
+            } else {
+                a
+            }
+        };
 
         ShadowCacheKey {
-            sun_angle: frame.sky.sun_angle,
-            moon_angle: frame.sky.moon_angle,
+            sun_angle: quantize(frame.sky.sun_angle),
+            moon_angle: quantize(frame.sky.moon_angle),
             snapped_camera,
             shadow_settings_hash,
             shadow_scene_revision: frame.shadow_scene_revision,
-            ticks: frame.ticks,
-            day_time: frame.pack.day_time,
+            ticks: if cfg!(target_os = "android") {
+                frame.ticks / 2
+            } else {
+                frame.ticks
+            },
+            day_time: if cfg!(target_os = "android") {
+                frame.pack.day_time / 10
+            } else {
+                frame.pack.day_time
+            },
             shadow_uniforms_hash,
             shadow_lods_hash: self.shadow_lods_hash,
         }

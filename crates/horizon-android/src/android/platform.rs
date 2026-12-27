@@ -611,6 +611,7 @@ pub fn show_multiline(text: &str) {
     show_editor(text, true);
 }
 fn show_editor(text: &str, multiline: bool) {
+    crate::native_ime::clear_enter();
     MULTILINE.with(|mode| mode.set(multiline));
     let shown = if multiline {
         crate::native_ime::show_multiline(text)
@@ -624,12 +625,14 @@ fn show_editor(text: &str, multiline: bool) {
     }
 }
 pub fn hide() {
+    crate::native_ime::clear_enter();
     EDIT.with(|e| *e.borrow_mut() = None);
     crate::native_ime::hide();
 }
 
 pub fn poll() -> Vec<Output> {
-    EDIT.with(|edit| {
+    let enter = crate::native_ime::take_enter();
+    let mut out = EDIT.with(|edit| {
         let mut edit = edit.borrow_mut();
         let Some(old) = edit.as_mut() else {
             return vec![];
@@ -644,7 +647,11 @@ pub fn poll() -> Vec<Output> {
             crate::ime_edit::editor_changes(old, &new, MULTILINE.with(|mode| mode.get()));
         *old = new;
         out
-    })
+    });
+    if enter {
+        out.push(Output::Enter);
+    }
+    out
 }
 
 /// Field hit tests use the same GUI coordinates as the touch menus.

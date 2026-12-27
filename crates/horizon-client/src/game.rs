@@ -1852,6 +1852,8 @@ struct Game<'a> {
     android_touch_controls: horizon_client_render::android_touch::TouchControls,
     #[cfg(target_os = "android")]
     android_touch_ui: crate::touch_ui::TouchUi,
+    #[cfg(target_os = "android")]
+    android_touch_held: android_touch_bridge::AndroidTouchHeld,
     tutorial: tutorial::Tutorial,
     tutorial_toasts: Vec<tutorial::HintToast>,
     /// The `SystemToastId.NARRATOR_TOGGLE` toast, wherever the player is.
@@ -11605,7 +11607,10 @@ impl Game<'_> {
                     self.observe_fullscreen();
                     self.sync_ime();
                     #[cfg(target_os = "android")]
-                    self.android_poll_ime();
+                    {
+                        self.android_poll_ime();
+                        self.android_tick_touch(event_loop);
+                    }
                     let now = Instant::now();
                     horizon_threads::work::tick_start();
                     // The simulation delta: every pass advances `previous`, so ticking,
@@ -12453,6 +12458,8 @@ impl<'a> Game<'a> {
             },
             #[cfg(target_os = "android")]
             android_touch_ui: crate::touch_ui::TouchUi::default(),
+            #[cfg(target_os = "android")]
+            android_touch_held: Default::default(),
             tutorial,
             tutorial_toasts: Vec::new(),
             narrator_toast: None,

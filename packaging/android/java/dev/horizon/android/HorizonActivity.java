@@ -21,9 +21,39 @@ public final class HorizonActivity extends android.app.NativeActivity {
     private static volatile int sCopyFilesTotal = 0;
     private static volatile String sCopyCurrentFile = "";
 
+    private volatile boolean immersiveEnabled = true;
     private native void nativeDocumentResult(int request, int result, String uri);
     private native void nativeDisplayRotationChanged(int rotation);
     private native void nativeInputDevicesChanged();
+    private native void nativeImeSend();
+
+    public void setImmersiveEnabled(boolean enabled) {
+        this.immersiveEnabled = enabled;
+    }
+
+    public void attachImeSendAction(android.widget.EditText edit) {
+        edit.setOnEditorActionListener(
+            new android.widget.TextView.OnEditorActionListener() {
+                @Override
+                public boolean onEditorAction(
+                    android.widget.TextView v, int actionId, android.view.KeyEvent event) {
+                    boolean isSend =
+                        actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+                            || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                            || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_GO
+                            || (event != null
+                                && event.getAction() == android.view.KeyEvent.ACTION_DOWN
+                                && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER);
+                    if (isSend) {
+                        try {
+                            nativeImeSend();
+                        } catch (Throwable ignored) {}
+                        return true;
+                    }
+                    return false;
+                }
+            });
+    }
 
     public static void cancelFolderCopy() {
         sCancelFolderCopy = true;
@@ -227,6 +257,9 @@ public final class HorizonActivity extends android.app.NativeActivity {
 
     @SuppressWarnings("deprecation")
     private void applyImmersiveSticky() {
+        if (!immersiveEnabled) {
+            return;
+        }
         final android.view.Window window = getWindow();
         if (window == null) {
             return;
