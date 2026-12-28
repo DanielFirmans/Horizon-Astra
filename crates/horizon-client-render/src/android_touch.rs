@@ -675,6 +675,7 @@ impl TouchControls {
                     } else {
                         self.sneaking
                     })
+                || (control == Control::Sprint && self.sprinting)
                 || Self::button(control).is_some_and(|bt| {
                     state.held(bt)
                         || (bt == Button::LeftTrigger && state.triggers[0] > 0.0)

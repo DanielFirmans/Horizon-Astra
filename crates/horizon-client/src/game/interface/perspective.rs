@@ -1137,7 +1137,7 @@ impl Game<'_> {
             .then_some(self.android_touch_held.slot_touch_spin);
         #[cfg(not(target_os = "android"))]
         let yaw_override = None;
-        self.draw_player_preview_inner(batch, x0, y0, x1, y1, size, offset_y, yaw_override);
+        self.draw_player_preview_inner(batch, x0, y0, x1, y1, size, offset_y, yaw_override, false);
     }
     /// Upright 3D player preview rotated to `yaw_deg` (0 = front-facing), ignoring cursor tilt
     /// so Title Screen and Skin Customization support smooth 360° drag and Auto-rotate.
@@ -1153,8 +1153,9 @@ impl Game<'_> {
         offset_y: f32,
         yaw_deg: f32,
     ) {
-        self.draw_player_preview_inner(batch, x0, y0, x1, y1, size, offset_y, Some(yaw_deg));
+        self.draw_player_preview_inner(batch, x0, y0, x1, y1, size, offset_y, Some(yaw_deg), true);
     }
+    #[allow(clippy::too_many_arguments)]
     fn draw_player_preview_inner(
         &self,
         batch: &mut HudBatch,
@@ -1165,6 +1166,7 @@ impl Game<'_> {
         size: f32,
         offset_y: f32,
         yaw_override: Option<f32>,
+        force_stand: bool,
     ) {
         let cursor = self.cursor.pixel();
         let Some(m) = self.player_model.as_ref() else {
@@ -1185,7 +1187,10 @@ impl Game<'_> {
         m.extra.vehicle_body = None;
         let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
         let y_angle = if let Some(yaw_deg) = yaw_override {
-            m.extra.crouching = false;
+            if force_stand {
+                m.extra.crouching = false;
+            }
+            m.position.y += 0.125 * f64::from(u8::from(m.extra.crouching));
             m.previous = m.position;
             m.body_yaw = 180.0 + yaw_deg;
             m.previous_body_yaw = m.body_yaw;

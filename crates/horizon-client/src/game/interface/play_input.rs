@@ -111,13 +111,18 @@ pub(super) type TickMove = (Option<[f32; 2]>, bool, Option<[bool; 4]>);
 
 fn toggle_held_by_other_source(slot: usize, input_holds: bool, keys: &HeldKeys) -> bool {
     let key = [KeyCode::ShiftLeft, KeyCode::ControlLeft][slot];
-    input_holds || keys.held_by(&key, Source::Mod) || keys.held_by(&key, Source::Agent)
+    input_holds
+        || keys.held_by(&key, Source::Pad)
+        || keys.held_by(&key, Source::Mod)
+        || keys.held_by(&key, Source::Agent)
 }
 
 fn should_sync_toggle(slot: usize, toggles: &ToggleKeys, keys: &HeldKeys) -> bool {
     let key = [KeyCode::ShiftLeft, KeyCode::ControlLeft][slot];
     toggles.is_down(slot)
-        || (!keys.held_by(&key, Source::Mod) && !keys.held_by(&key, Source::Agent))
+        || (!keys.held_by(&key, Source::Pad)
+            && !keys.held_by(&key, Source::Mod)
+            && !keys.held_by(&key, Source::Agent))
 }
 
 impl Game<'_> {
@@ -1042,5 +1047,24 @@ mod tests {
         keys.release(&KeyCode::ShiftLeft, Source::Agent);
         assert!(!super::toggle_held_by_other_source(0, false, &keys));
         assert!(super::should_sync_toggle(0, &toggles, &keys));
+    }
+
+    #[test]
+    fn pad_sneak_and_sprint_are_preserved_across_latch_healing_and_modifier_sync() {
+        let mut keys = HeldKeys::default();
+        let toggles = ToggleKeys::default();
+        // Ground crouch / flying descend (slot 0 = ShiftLeft) and Sprint (slot 1 = ControlLeft)
+        keys.press(KeyCode::ShiftLeft, Source::Pad);
+        keys.press(KeyCode::ControlLeft, Source::Pad);
+        assert!(super::toggle_held_by_other_source(0, false, &keys));
+        assert!(super::toggle_held_by_other_source(1, false, &keys));
+        assert!(!super::should_sync_toggle(0, &toggles, &keys));
+        assert!(!super::should_sync_toggle(1, &toggles, &keys));
+        keys.release(&KeyCode::ShiftLeft, Source::Pad);
+        keys.release(&KeyCode::ControlLeft, Source::Pad);
+        assert!(!super::toggle_held_by_other_source(0, false, &keys));
+        assert!(!super::toggle_held_by_other_source(1, false, &keys));
+        assert!(super::should_sync_toggle(0, &toggles, &keys));
+        assert!(super::should_sync_toggle(1, &toggles, &keys));
     }
 }
