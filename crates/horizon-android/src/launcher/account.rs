@@ -862,14 +862,17 @@ pub trait SecretStore: Send + Sync {
 pub struct MemoryStore(Mutex<HashMap<String, String>>, Mutex<()>);
 impl SecretStore for MemoryStore {
     fn get(&self, key: &str) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().get(key).cloned())
+        Ok(self.0.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned())
     }
     fn set(&self, key: &str, secret: &str) -> Result<(), String> {
-        self.0.lock().unwrap().insert(key.into(), secret.into());
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.into(), secret.into());
         Ok(())
     }
     fn delete(&self, key: &str) -> Result<(), String> {
-        self.0.lock().unwrap().remove(key);
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
         Ok(())
     }
     fn persistent(&self) -> bool {
@@ -1351,17 +1354,31 @@ impl Accounts {
         self.save_to(&Self::path())
     }
     pub(crate) fn load_from(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        let parse = |p: &Path| -> Option<Self> {
+            let t = std::fs::read_to_string(p).ok()?;
+            serde_json::from_str(&t).ok()
+        };
+        let bak = path.with_extension("json.bak");
+        parse(path).or_else(|| parse(&bak)).unwrap_or_default()
     }
     pub(crate) fn save_to(&self, path: &Path) -> Result<(), String> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(path, text + "\n").map_err(|e| e.to_string())
+        let temp = path.with_extension("json.tmp");
+        {
+            use std::io::Write;
+            let mut file = std::fs::File::create(&temp).map_err(|e| e.to_string())?;
+            file.write_all((text + "\n").as_bytes())
+                .map_err(|e| e.to_string())?;
+            file.sync_all().map_err(|e| e.to_string())?;
+        }
+        if path.is_file() {
+            let bak = path.with_extension("json.bak");
+            let _ = std::fs::copy(path, &bak);
+        }
+        std::fs::rename(&temp, path).map_err(|e| e.to_string())
     }
     pub fn selected(&self) -> Option<&Account> {
         let uuid = self.selected.as_ref()?;
@@ -1807,7 +1824,7 @@ impl SignIn {
                 accounts.save()?;
                 Ok(account)
             })();
-            *thread_state.lock().unwrap() = SignInState::Done(result);
+            *thread_state.lock().unwrap_or_else(|e| e.into_inner()) = SignInState::Done(result);
         });
         Self { state, cancel }
     }
@@ -1826,7 +1843,7 @@ impl SignIn {
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (thread_state, thread_cancel) = (state.clone(), cancel.clone());
         std::thread::spawn(move || {
-            let set = |s| *thread_state.lock().unwrap() = s;
+            let set = |s| *thread_state.lock().unwrap_or_else(|e| e.into_inner()) = s;
             let result = (|| {
                 let ep = Endpoints::live();
                 let client_id = configured_id.ok_or(NOT_CONFIGURED)?;
@@ -1859,7 +1876,7 @@ impl SignIn {
         Self { state, cancel }
     }
     pub fn state(&self) -> SignInState {
-        self.state.lock().unwrap().clone()
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
     pub fn cancel(&self) {
         self.cancel

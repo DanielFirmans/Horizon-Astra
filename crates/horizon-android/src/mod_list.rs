@@ -12,6 +12,25 @@ use std::{
 
 pub const FILE: &str = "horizon-mods.txt";
 
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_file_name(format!(
+        ".{}.tmp",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("file")
+    ));
+    {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp, path)
+}
+
 static LIVE_MOD_STATE: OnceLock<Mutex<(BTreeSet<String>, BTreeSet<String>)>> = OnceLock::new();
 
 fn live_state() -> &'static Mutex<(BTreeSet<String>, BTreeSet<String>)> {
@@ -196,7 +215,7 @@ impl ModList {
         {
             return;
         }
-        let _ = fs::write(path, self.serialize());
+        let _ = write_atomic(&path, self.serialize().as_bytes());
     }
     pub fn is_on(&self, i: usize) -> bool {
         self.installed.get(i).is_some_and(|m| {

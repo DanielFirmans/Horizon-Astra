@@ -37,9 +37,9 @@ pub fn truncate_player_name(name: &str) -> String {
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RendererMode {
+    #[default]
     Vulkan,
     OpenGl,
-    #[default]
     VulkanCompatibility,
 }
 impl RendererMode {

@@ -42,6 +42,69 @@ impl LaunchRequest {
         args
     }
 }
+/// Loads enabled WASM `.hmod` packages via `horizon-mod-wasm` (Pulley64 on Android)
+/// when the Mods Master Switch is ON. Never aborts app startup if a mod fails or
+/// `horizon-wasm-std.wasm` is absent.
+#[cfg(target_os = "android")]
+fn load_android_wasm_mods(request: &LaunchRequest) {
+    static LOADED: std::sync::Once = std::sync::Once::new();
+    let list = crate::mod_list::ModList::load(&request.game_home);
+    if list.disabled.contains("horizon_android_master_switch") {
+        log::info!("Horizon Android: Mods Master Switch is OFF; skipping WASM mod loading.");
+        return;
+    }
+    LOADED.call_once(|| {
+        let mods_dir = request.game_home.join(horizon_mods::mod_list::DIR);
+        if horizon_mods::find(&mods_dir).is_empty() {
+            return;
+        }
+        let args = request.arguments();
+        let launch = match horizon_mods::selection::LaunchArguments::parse(
+            args.into_iter(),
+            &request.game_home,
+            &request.game_home,
+            None,
+        ) {
+            Ok(l) => l,
+            Err(e) => {
+                log::warn!("Horizon Android: WASM launch args parse skipped: {e}");
+                return;
+            }
+        };
+        let player_dir = horizon_client::logging::player_dir();
+        let (mut wasm, packages) =
+            horizon_mod_wasm::load_installed(&launch, &player_dir, &[], &[], &[]);
+        wasm.report(&[]);
+        if wasm.mods.is_empty() {
+            return;
+        }
+        let enabled = horizon_mods::mod_list::ModList::load(&request.game_home).enabled;
+        let content: Vec<_> = horizon_mods::selection::content_packages_with_snapshot(
+            &request.game_home,
+            &enabled,
+            &launch.context.dev_mods,
+            Some(&packages),
+        )
+        .filter(|s| !wasm.refused.iter().any(|(id, _)| id == &s.package.manifest.id))
+        .collect();
+        let dispatched: Vec<&str> = wasm.manifests.iter().map(|m| m.id.as_str()).collect();
+        let Ok(native) = horizon_mods::runtime::Runtime::load(&request.game_home, &[]) else {
+            log::warn!("Horizon Android: could not build empty native runtime for WASM inventory.");
+            return;
+        };
+        let inventory = horizon_client::entry::package_inventory(&native, &content, &dispatched);
+        if let Err(failed) = wasm.initialize(&inventory) {
+            log::warn!("Horizon Android: some WASM mods failed initialize: {failed:?}");
+            return;
+        }
+        wasm.publish();
+        let mods = std::mem::take(&mut wasm.mods);
+        let count = mods.len();
+        mod_api::__private::install(mods.into());
+        log::info!("Horizon Android: loaded {count} WASM mod(s) using Pulley64.");
+    });
+}
+
 /// The native host owns the window lifecycle; a future frontend supplies this request.
 #[cfg(target_os = "android")]
 pub(crate) fn start(
@@ -59,6 +122,7 @@ pub(crate) fn start(
         horizon_client::android_runtime::set_prefer_vulkan(true);
     }
     horizon_client::android_runtime::configure_gpu(request.gpu_batching);
+    load_android_wasm_mods(&request);
     
     let result = horizon_client::game::android_game(request.arguments());
     if result.is_err() {

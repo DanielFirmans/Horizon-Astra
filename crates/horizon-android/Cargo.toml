@@ -18,6 +18,8 @@ horizon-protocol = { path = "../horizon-protocol" }
 horizon-theme = { path = "../horizon-theme" }
 horizon-threads = { path = "../horizon-threads" }
 horizon_mods = { package = "horizon-mod-package", path = "../horizon-mod-package", default-features = false, features = ["index"] }
+horizon-mod-wasm = { path = "../horizon-mod-wasm" }
+mod-api = { package = "horizon-mod-api", path = "../horizon-mod-api" }
 horizon-mod-vocab = { path = "../horizon-mod-vocab" }
 horizon-port-pack = { path = "../horizon-port-pack" }
 horizon-shader-api = { path = "../horizon-shader-api" }

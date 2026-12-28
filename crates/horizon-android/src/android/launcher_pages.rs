@@ -8631,7 +8631,7 @@ impl Launcher {
             list.enabled.insert(id.into());
         }
         std::fs::create_dir_all(&game)?;
-        std::fs::write(game.join(crate::mod_list::FILE), list.serialize())?;
+        crate::mod_list::write_atomic(&game.join(crate::mod_list::FILE), list.serialize().as_bytes())?;
         self.catalog.refresh(&self.home);
         self.catalog.status = format!(
             "Bundled {id} {}. Applies on Play; settings are in Options > Mods.",

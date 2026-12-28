@@ -813,6 +813,10 @@ impl ApplicationHandler for Launcher {
             self.configure_screen();
         }
         if let Some(game) = &mut self.game {
+            let _adpf_frame = matches!(event, WindowEvent::RedrawRequested).then(|| {
+                let prefs = self.catalog.config.device;
+                crate::device_runtime::frame(prefs.performance_hints, prefs.display_hz, true)
+            });
             game.window_event(events, id, event);
             if horizon_client::android_runtime::take_game_first_frame()
                 && let Some(startup) = self.graphics_startup.take()

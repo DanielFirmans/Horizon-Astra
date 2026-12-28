@@ -450,7 +450,10 @@ fn metal_solid_bounds(
 /// Macs use it too, with no tiled-memory discard penalty. Metal reports no PCI
 /// vendor, so the name is what tells Apple's GPUs apart.
 fn tiled_solid_gpu(info: &wgpu::AdapterInfo) -> bool {
-    info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple")
+    (info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple"))
+        || (cfg!(target_os = "android")
+            && info.backend == wgpu::Backend::Vulkan
+            && info.name.contains("Adreno"))
 }
 
 /// The vertices flat draws bind for a call's page key: a page of the section arena, or of

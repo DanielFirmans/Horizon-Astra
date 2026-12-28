@@ -161,7 +161,7 @@ fn install_version_in(
         work: work.to_path_buf(),
     };
     let text = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?;
-    fs::write(work.join(RECORD), text).map_err(|e| e.to_string())?;
+    crate::mod_list::write_atomic(&work.join(RECORD), text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(record)
 }
 

@@ -60,7 +60,7 @@ fn aggregate(root: &Path, source: &str, target: &str) -> Result<()> {
     }
     let target = root.join(target);
     fs::create_dir_all(target.parent().ok_or("Missing resource parent")?)?;
-    fs::write(target, serde_json::to_vec(&values)?)?;
+    crate::mod_list::write_atomic(&target, &serde_json::to_vec(&values)?)?;
     Ok(())
 }
 

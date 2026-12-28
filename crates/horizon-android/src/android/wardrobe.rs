@@ -357,7 +357,7 @@ impl Wardrobe {
             return;
         }
         if let Ok(bytes) = serde_json::to_vec(&head) {
-            let _ = std::fs::write(path, bytes);
+            let _ = crate::mod_list::write_atomic(&path, &bytes);
         }
     }
 

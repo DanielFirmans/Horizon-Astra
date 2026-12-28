@@ -385,7 +385,10 @@ pub fn export(home: &Path) -> Result<PathBuf, String> {
         let mut details = Vec::new();
         let mut total = 0;
         for file in files.into_iter().take(32) {
-            let mut name = file.file_name().unwrap().to_string_lossy().into_owned();
+            let Some(raw_name) = file.file_name() else {
+                continue;
+            };
+            let mut name = raw_name.to_string_lossy().into_owned();
             let metadata = file.metadata()?;
             let source_size = metadata.len();
             let modified_ms = metadata

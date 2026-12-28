@@ -1185,7 +1185,7 @@ impl Default for Graphics {
             cave_culling: true,
             gpu_culling: GpuCullingMode::Off,
             entity_culling: if cfg!(target_os = "android") {
-                EntityCullingMode::Synchronous
+                EntityCullingMode::Asynchronous
             } else {
                 EntityCullingMode::Off
             },
@@ -1203,7 +1203,11 @@ impl Default for Graphics {
             cache_banners: true,
             cache_copper_golem_statues: true,
             chunk_updates: 0,
-            upload_budget_kib: 0,
+            upload_budget_kib: if cfg!(target_os = "android") {
+                4096
+            } else {
+                0
+            },
             texture_budget_mib: 0,
             pbr_budget_mib: 0,
             sky: true,

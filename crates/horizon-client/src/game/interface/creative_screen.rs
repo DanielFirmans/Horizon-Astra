@@ -368,6 +368,10 @@ impl Game<'_> {
         CREATIVE_SELECTED_ITEM.with(|c| *c.borrow_mut() = Some(stack));
     }
     #[cfg(target_os = "android")]
+    pub(super) fn android_creative_selected_slot() -> Option<usize> {
+        CREATIVE_SELECTED_SLOT.with(|c| c.get())
+    }
+    #[cfg(target_os = "android")]
     pub(super) fn android_creative_selected_item() -> Option<ItemStack> {
         CREATIVE_SELECTED_ITEM.with(|c| c.borrow().clone())
     }
@@ -376,12 +380,18 @@ impl Game<'_> {
         let Some(mut st) = Self::android_creative_selected_item() else {
             return false;
         };
-        st.count = horizon_client::menu::item_max_stack(
+        if (560..564).contains(&slot)
+            && !super::menu_clicks::armor_slot_accepts(self.items(), &st, slot)
+        {
+            return false;
+        }
+        let max_stack = horizon_client::menu::item_max_stack(
             Some(&self.loop_context),
             self.items(),
             &st,
         )
-        .clamp(1, 64);
+        .max(1);
+        st.count = max_stack;
         let before = (slot >= 560).then(|| self.player_equipment());
         let target = match slot {
             560..564 => &mut self.armor[slot - 560],
@@ -389,7 +399,19 @@ impl Game<'_> {
             0..36 => &mut self.inventory[slot],
             _ => return false,
         };
-        *target = Some(st);
+        match target {
+            None => *target = Some(st),
+            Some(ex) if ex.item == st.item => {
+                ex.count = (ex.count + st.count).min(max_stack);
+            }
+            Some(_) => {
+                // Swap instead of silently destroying existing item: pick old item into carried? No,
+                // in catalog placement Starling replaces only empty/matching or leaves old item intact
+                // and updates selection/carried safely. Here we replace slot cleanly and float displaced item.
+                let displaced = target.replace(st);
+                self.carried = displaced;
+            }
+        }
         if let Some(before) = before {
             self.player_equipment_changed(&before);
             self.apply_equipment();
@@ -399,14 +421,64 @@ impl Game<'_> {
         }
         true
     }
+    /// Starling / vanilla Shift+Click quick-move for right-panel double-tap (< 350ms):
+    /// first merges partial matching stacks left-to-right, then fills the leftmost empty slot.
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_quick_move(&mut self, slot: usize) -> bool {
+        if slot >= 36 {
+            return false;
+        }
+        let Some(mut moving) = self.inventory[slot].take() else {
+            return false;
+        };
+        let max_stack = horizon_client::menu::item_max_stack(
+            Some(&self.loop_context),
+            self.items(),
+            &moving,
+        )
+        .max(1);
+        let range: std::ops::Range<usize> = if slot < 9 { 9..36 } else { 0..9 };
+        let mut changed = false;
+        // Pass 1: fill existing partial matching stacks left-to-right (e.g. 9 -> 15).
+        for dst in range.clone() {
+            if moving.count == 0 {
+                break;
+            }
+            if let Some(ex) = self.inventory[dst].as_mut()
+                && ex.item == moving.item
+                && ex.count < max_stack
+            {
+                let add = moving.count.min(max_stack - ex.count);
+                ex.count += add;
+                moving.count -= add;
+                changed = true;
+            }
+        }
+        // Pass 2: place remainder into the leftmost empty slot.
+        let mut remaining = (moving.count > 0).then_some(moving);
+        if remaining.is_some() {
+            for dst in range {
+                if self.inventory[dst].is_none() {
+                    self.inventory[dst] = remaining.take();
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if let Some(left) = remaining {
+            self.inventory[slot] = Some(left);
+        }
+        if changed && self.remote.is_some() {
+            self.send_creative_slots();
+        }
+        changed
+    }
     #[cfg(target_os = "android")]
     pub(super) fn android_creative_split_begin(&mut self, slot: usize) {
-        let stack = self.carried.clone().or_else(|| match slot {
-            560..564 => self.armor[slot - 560].clone(),
-            564 => self.offhand.clone(),
-            0..36 => self.inventory[slot].clone(),
-            _ => None,
-        });
+        if slot >= 36 {
+            return;
+        }
+        let stack = self.inventory[slot].clone();
         let Some(mut base_item) = stack else {
             return;
         };
@@ -415,15 +487,6 @@ impl Game<'_> {
             return;
         }
         base_item.count = count;
-        if self.carried.is_none() {
-            match slot {
-                560..564 => self.armor[slot - 560] = None,
-                564 => self.offhand = None,
-                0..36 => self.inventory[slot] = None,
-                _ => {}
-            }
-            self.carried = Some(base_item.clone());
-        }
         CREATIVE_SPLIT_BASE.with(|c| c.set(count));
         CREATIVE_SPLIT_ITEM.with(|c| *c.borrow_mut() = Some(base_item));
         CREATIVE_SPLIT_SLOTS.with(|c| {
@@ -433,6 +496,14 @@ impl Game<'_> {
         });
     }
     #[cfg(target_os = "android")]
+    pub(super) fn android_creative_split_cancel(&mut self) {
+        CREATIVE_SPLIT_SLOTS.with(|c| c.borrow_mut().clear());
+        CREATIVE_SPLIT_ITEM.with(|c| {
+            let _ = c.borrow_mut().take();
+        });
+        CREATIVE_SPLIT_BASE.with(|c| c.set(0));
+    }
+    #[cfg(target_os = "android")]
     pub(super) fn android_creative_split_add_slot(&mut self, slot: usize) {
         if slot >= 36 {
             return;
@@ -440,9 +511,15 @@ impl Game<'_> {
         let Some(base_item) = CREATIVE_SPLIT_ITEM.with(|c| c.borrow().clone()) else {
             return;
         };
+        let max_stack = horizon_client::menu::item_max_stack(
+            Some(&self.loop_context),
+            self.items(),
+            &base_item,
+        )
+        .max(1);
         let compatible = match &self.inventory[slot] {
             None => true,
-            Some(ex) => ex.item == base_item.item,
+            Some(ex) => ex.item == base_item.item && ex.count < max_stack,
         };
         if !compatible {
             return;
@@ -462,28 +539,66 @@ impl Game<'_> {
         let Some(template) = base_item else {
             return;
         };
-        if slots.is_empty() || total == 0 {
+        let valid_slots: Vec<usize> = slots.into_iter().filter(|&s| s < 36).collect();
+        if valid_slots.len() <= 1 || total == 0 {
             return;
         }
-        let share = (total / slots.len() as u32).max(1);
-        let mut remaining = total;
-        for &slot in &slots {
-            if slot >= 36 || remaining == 0 {
+        let origin = valid_slots[0];
+        let max_stack = horizon_client::menu::item_max_stack(
+            Some(&self.loop_context),
+            self.items(),
+            &template,
+        )
+        .max(1);
+        // Only split across other compatible slots without ever deleting existing items.
+        let targets: Vec<usize> = valid_slots[1..]
+            .iter()
+            .copied()
+            .filter(|&s| match &self.inventory[s] {
+                None => true,
+                Some(ex) => ex.item == template.item && ex.count < max_stack,
+            })
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let available = self.inventory[origin]
+            .as_ref()
+            .filter(|s| s.item == template.item)
+            .map(|s| s.count)
+            .unwrap_or(0);
+        if available <= 1 {
+            return;
+        }
+        let share = (available / (targets.len() as u32 + 1)).max(1);
+        let mut remaining = available;
+        for slot in targets {
+            if remaining <= share {
+                break;
+            }
+            let room = match &self.inventory[slot] {
+                None => max_stack,
+                Some(ex) if ex.item == template.item => max_stack.saturating_sub(ex.count),
+                _ => 0,
+            };
+            let give = share.min(room).min(remaining.saturating_sub(1));
+            if give == 0 {
                 continue;
             }
-            let give = share.min(remaining);
-            let mut st = template.clone();
-            st.count = give;
-            self.inventory[slot] = Some(st);
+            match &mut self.inventory[slot] {
+                None => {
+                    let mut st = template.clone();
+                    st.count = give;
+                    self.inventory[slot] = Some(st);
+                }
+                Some(ex) => ex.count += give,
+            }
             remaining -= give;
         }
-        if remaining > 0 {
-            let mut left = template;
-            left.count = remaining;
-            self.carried = Some(left);
-        } else {
-            self.carried = None;
+        if let Some(src) = &mut self.inventory[origin] {
+            src.count = remaining;
         }
+        self.carried = None;
         if self.remote.is_some() {
             self.send_creative_slots();
         }
@@ -857,7 +972,13 @@ impl Game<'_> {
         self.draw_creative_pages(batch, ox, oy);
         let browser_tip = self.draw_mod_browser(batch);
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
-        self.draw_carried(batch);
+        #[cfg(target_os = "android")]
+        let skip_first_carried = tab.inventory && self.creative_split_fit(batch.width);
+        #[cfg(not(target_os = "android"))]
+        let skip_first_carried = false;
+        if !skip_first_carried {
+            self.draw_carried(batch);
+        }
         if tab.inventory {
             if Self::creative_trash_hovered(batch, cursor) {
                 // `CreativeModeInventoryScreen`: the destroy slot's tooltip is
@@ -1050,16 +1171,44 @@ impl Game<'_> {
                 Some(self.translate_with_fallback("inventory.binSlot", "Destroy Item"))
             } else if let Some(ref item) = right_tip {
                 Some(self.stack_hover_name(item))
-            } else if let Some((ref item, _)) = hovered {
-                Some(self.stack_hover_name(item))
             } else {
                 CREATIVE_SELECTED_NAME.with(|c| c.borrow().clone())
             };
             if let Some(name) = docked_name {
-                let tw = HudBatch::text_width(&self.gui.atlas, &name);
-                let tx = (rx + Creative::WIDTH + 6.0).min((batch.width - tw - 12.0).max(2.0));
+                let tx = rx + Creative::WIDTH + 6.0;
+                let max_w = (batch.width - tx - 10.0).max(40.0);
+                let mut lines: Vec<String> = Vec::new();
+                let mut cur = String::new();
+                for word in name.split_whitespace() {
+                    let cand = if cur.is_empty() {
+                        word.to_owned()
+                    } else {
+                        format!("{cur} {word}")
+                    };
+                    if HudBatch::text_width(&self.gui.atlas, &cand) <= max_w || cur.is_empty() {
+                        cur = cand;
+                    } else {
+                        lines.push(std::mem::replace(&mut cur, word.to_owned()));
+                    }
+                }
+                if !cur.is_empty() {
+                    lines.push(cur);
+                }
                 let ty = (ry + 60.0).clamp(4.0, (batch.height - 20.0).max(4.0));
-                self.tooltip(batch, &name, tx, ty);
+                if batch.width - tx >= 48.0 {
+                    let joined = lines.join("\n");
+                    self.tooltip(batch, &joined, tx, ty);
+                } else {
+                    // Ultra-narrow screen fallback: dock below the panel so it never covers inventory slots.
+                    let joined = lines.join("\n");
+                    let tw = lines
+                        .iter()
+                        .map(|l| HudBatch::text_width(&self.gui.atlas, l))
+                        .fold(0.0_f32, f32::max);
+                    let below_x = (rx + (Creative::WIDTH - tw) * 0.5).max(4.0);
+                    let below_y = (ry + Creative::HEIGHT + 6.0).min((batch.height - 20.0).max(4.0));
+                    self.tooltip(batch, &joined, below_x, below_y);
+                }
             }
         }
     }
@@ -1194,7 +1343,16 @@ impl Game<'_> {
                 ];
                 for (ci, dx, dy) in craft_in {
                     if in_box(rx + dx - 1.0, ry + dy - 1.0, 18.0, 18.0) {
+                        let carried_max = self.carried.as_ref().map(|c| {
+                            horizon_client::menu::item_max_stack(
+                                Some(&self.loop_context),
+                                self.items(),
+                                c,
+                            )
+                            .max(1)
+                        });
                         if right && let Some(c) = self.carried.as_mut() {
+                            let max_stack = carried_max.unwrap_or(1);
                             if self.craft_grid[ci].is_none() {
                                 let mut one = c.clone();
                                 one.count = 1;
@@ -1202,7 +1360,7 @@ impl Game<'_> {
                                 if c.count > 1 { c.count -= 1; } else { self.carried = None; }
                             } else if let Some(slot_s) = self.craft_grid[ci].as_mut()
                                 && slot_s.item == c.item
-                                && slot_s.count < 64
+                                && slot_s.count < max_stack
                             {
                                 slot_s.count += 1;
                                 if c.count > 1 { c.count -= 1; } else { self.carried = None; }
@@ -1219,9 +1377,15 @@ impl Game<'_> {
                 // Interactive crafting result slot (200 at (173, 14)).
                 if in_box(rx + 172.0, ry + 13.0, 18.0, 18.0) {
                     if let Some(result) = self.craft_result() {
+                        let max_stack = horizon_client::menu::item_max_stack(
+                            Some(&self.loop_context),
+                            self.items(),
+                            &result,
+                        )
+                        .max(1);
                         let can_take = match &self.carried {
                             None => true,
-                            Some(c) => c.item == result.item && c.count + result.count <= 64,
+                            Some(c) => c.item == result.item && c.count + result.count <= max_stack,
                         };
                         if can_take {
                             match &mut self.carried {
@@ -1237,6 +1401,9 @@ impl Game<'_> {
                                     }
                                 }
                             }
+                            if self.remote.is_some() {
+                                self.send_creative_slots();
+                            }
                             self.audio.play_button_click();
                         }
                     }
@@ -1250,6 +1417,20 @@ impl Game<'_> {
                     if !in_box(rx + dx - 1.0, ry + dy - 1.0, 18.0, 18.0) {
                         continue;
                     }
+                    if (560..564).contains(&slot)
+                        && let Some(ref c) = self.carried
+                        && !super::menu_clicks::armor_slot_accepts(self.items(), c, slot)
+                    {
+                        return;
+                    }
+                    let carried_max = self.carried.as_ref().map(|c| {
+                        horizon_client::menu::item_max_stack(
+                            Some(&self.loop_context),
+                            self.items(),
+                            c,
+                        )
+                        .max(1)
+                    });
                     let before = (slot >= 560).then(|| self.player_equipment());
                     let target = match slot {
                         560..564 => &mut self.armor[slot - 560],
@@ -1258,6 +1439,7 @@ impl Game<'_> {
                         _ => continue,
                     };
                     if right && let Some(c) = self.carried.as_mut() {
+                        let max_stack = carried_max.unwrap_or(1);
                         if target.is_none() {
                             let mut one = c.clone();
                             one.count = 1;
@@ -1265,7 +1447,7 @@ impl Game<'_> {
                             if c.count > 1 { c.count -= 1; } else { self.carried = None; }
                         } else if let Some(slot_s) = target.as_mut()
                             && slot_s.item == c.item
-                            && slot_s.count < 64
+                            && slot_s.count < max_stack
                         {
                             slot_s.count += 1;
                             if c.count > 1 { c.count -= 1; } else { self.carried = None; }
@@ -1304,10 +1486,16 @@ impl Game<'_> {
                 let row_idx = self.creative_screen.first_row(&self.pack.names) + 5;
                 let items = self.creative_screen.items(&self.pack.names);
                 if let Some(picked) = items.get(row_idx * 9 + col) {
+                    let max_stack = horizon_client::menu::item_max_stack(
+                        Some(&self.loop_context),
+                        self.items(),
+                        picked,
+                    )
+                    .max(1);
                     if let Some(c) = self.carried.as_mut() {
                         if c.item == picked.item {
-                            if !right && c.count < 64 {
-                                c.count = (c.count + 1).min(64);
+                            if !right && c.count < max_stack {
+                                c.count = (c.count + 1).min(max_stack);
                             } else if right {
                                 if c.count > 1 { c.count -= 1; } else { self.carried = None; }
                             }
@@ -1317,7 +1505,7 @@ impl Game<'_> {
                     } else {
                         let mut st = picked.clone();
                         st.count = if !right && self.android_touch_controls.settings.creative_one_tap_stack {
-                            64
+                            max_stack
                         } else {
                             1
                         };

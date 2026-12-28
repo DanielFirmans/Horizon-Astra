@@ -80,7 +80,7 @@ pub fn github_stars(id: &str) -> Option<u64> {
 /// The index: the one fetched in the last ten minutes, else fetched again (and kept in the game
 /// folder), else the copy kept last time.
 pub fn index() -> Result<Arc<Index>, String> {
-    if let Some((at, index)) = LOADED.lock().unwrap().as_ref() {
+    if let Some((at, index)) = LOADED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if at.elapsed() < FRESH {
             return Ok(index.clone());
         }
@@ -91,7 +91,7 @@ pub fn index() -> Result<Arc<Index>, String> {
             if let Some(dir) = cache.parent() {
                 let _ = fs::create_dir_all(dir);
             }
-            let _ = fs::write(&cache, text);
+            let _ = crate::mod_list::write_atomic(&cache, text.as_bytes());
             index
         }
         Err(e) => {
@@ -104,7 +104,7 @@ pub fn index() -> Result<Arc<Index>, String> {
         }
     };
     let index = Arc::new(index);
-    *LOADED.lock().unwrap() = Some((Instant::now(), index.clone()));
+    *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), index.clone()));
     Ok(index)
 }
 
@@ -147,7 +147,7 @@ static RATINGS: Mutex<Option<(Instant, Ratings)>> = Mutex::new(None);
 /// A project's rating as fetched last, without asking the network: None when the ratings
 /// aren't known (not fetched, or the service didn't answer), `Some(None)` when it has none.
 pub fn rating(id: &str) -> Option<Option<Rating>> {
-    let ratings = RATINGS.lock().unwrap();
+    let ratings = RATINGS.lock().unwrap_or_else(|e| e.into_inner());
     let known = ratings.as_ref()?.1.as_ref()?;
     Some(known.get(id).copied())
 }
@@ -163,7 +163,7 @@ pub fn rate_url(id: &str) -> String {
 fn refresh_ratings() {
     if RATINGS
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .is_some_and(|(at, _)| at.elapsed() < FRESH)
     {
@@ -190,7 +190,7 @@ fn refresh_ratings() {
         fs::read_to_string(&at).ok()
     };
     let fetched = text.map(|t| Arc::new(parse_ratings(&t)));
-    *RATINGS.lock().unwrap() = Some((Instant::now(), fetched));
+    *RATINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), fetched));
 }
 
 /// `{"projects": {"<id>": {"average", "count"}}}`, keeping only well-formed entries.
@@ -1002,7 +1002,7 @@ fn set_chosen(home: &Path, id: &str, version: Option<&str>) -> Result<(), String
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| format!("{}: {e}", path.display()))
+    crate::mod_list::write_atomic(&path, &json).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// One version of a registry native mod on its project page: how it fits the Horizon played

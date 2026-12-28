@@ -267,7 +267,8 @@ pub(super) async fn open_adapter(
                     | wgpu::Features::SUBGROUP
                     | wgpu::Features::VERTEX_WRITABLE_STORAGE
                     | wgpu::Features::CLEAR_TEXTURE
-                    | wgpu::Features::TEXTURE_ATOMIC))
+                    | wgpu::Features::TEXTURE_ATOMIC
+                    | wgpu::Features::PIPELINE_CACHE))
     } else {
         timing::GpuTimer::features(adapter)
             | pack_timing::PassTiming::features(adapter)
@@ -315,7 +316,7 @@ pub(super) async fn open_adapter(
         }),
         required_features: features,
         required_limits,
-        memory_hints: if mobile {
+        memory_hints: if mobile && use_compat_profile {
             wgpu::MemoryHints::MemoryUsage
         } else {
             MEMORY_HINTS

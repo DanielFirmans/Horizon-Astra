@@ -458,6 +458,8 @@ pub struct Settings {
     /// The sprint control latches: a tap keeps sprinting until tapped again.
     #[serde(default)]
     pub toggle_sprint: bool,
+    #[serde(default)]
+    pub sprint_toggle_migrated: bool,
     pub inventory_controls: bool,
     #[serde(default)]
     pub virtual_mouse_enabled: bool,
@@ -680,7 +682,8 @@ impl Default for Settings {
             analog_movement: false,
             sprint_button: true,
             sprint_toggle: true,
-            toggle_sprint: false,
+            toggle_sprint: true,
+            sprint_toggle_migrated: true,
             inventory_controls: false,
             virtual_mouse_enabled: false,
             disable_game_animations: false,
@@ -795,9 +798,13 @@ impl Settings {
         Self::load_from(std::path::Path::new("horizon-touch.json"))
     }
     pub fn load_from(path: &std::path::Path) -> Self {
-        let mut s: Self = std::fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
+        let parsed = |p: &std::path::Path| -> Option<Self> {
+            let bytes = std::fs::read(p).ok()?;
+            serde_json::from_slice(&bytes).ok()
+        };
+        let bak = path.with_extension("json.bak");
+        let mut s: Self = parsed(path)
+            .or_else(|| parsed(&bak))
             .unwrap_or_default();
         s.sanitize();
         if s.control_style == ControlStyle::GoyControl && s.custom_buttons.is_empty() {
@@ -887,6 +894,11 @@ impl Settings {
             self.sprint_toggle = latched;
             self.toggle_sprint = latched;
         }
+        if !self.sprint_toggle && !self.toggle_sprint && !self.sprint_toggle_migrated {
+            self.sprint_toggle = true;
+            self.toggle_sprint = true;
+        }
+        self.sprint_toggle_migrated = true;
         self.virtual_mouse_sensitivity = if self.virtual_mouse_sensitivity.is_finite() {
             self.virtual_mouse_sensitivity.clamp(0.25, 3.0)
         } else {
@@ -1068,7 +1080,17 @@ impl Settings {
             std::fs::create_dir_all(parent)?;
         }
         let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
+        let bytes = serde_json::to_vec_pretty(self)?;
+        {
+            use std::io::Write;
+            let mut file = std::fs::File::create(&temp)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+        }
+        if path.is_file() {
+            let bak = path.with_extension("json.bak");
+            let _ = std::fs::copy(path, &bak);
+        }
         std::fs::rename(temp, path)
     }
     pub fn sanitize_profile_name(name: &str) -> String {
@@ -2639,5 +2661,36 @@ mod tests {
         mcpe.custom_buttons = vec![btn];
         mcpe.sanitize();
         assert!(mcpe.custom_buttons[0].fourth_key.is_empty());
+    }
+
+    #[test]
+    fn legacy_sprint_toggle_migrates_once_and_load_recovers_from_bak() {
+        let legacy: Settings =
+            serde_json::from_str(r#"{"sprint_toggle":false,"toggle_sprint":false}"#).unwrap();
+        let mut migrated = legacy;
+        migrated.sanitize();
+        assert!(migrated.sprint_toggle && migrated.toggle_sprint && migrated.sprint_toggle_migrated);
+
+        // Once migrated, explicit user opt-out stays false.
+        let mut opted_out = migrated.clone();
+        opted_out.sprint_toggle = false;
+        opted_out.toggle_sprint = false;
+        opted_out.sanitize();
+        assert!(!opted_out.sprint_toggle && !opted_out.toggle_sprint);
+
+        // Corrupt primary file falls back to .json.bak.
+        let dir = std::env::temp_dir().join(format!("horizon-layout-bak-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("horizon-touch.json");
+        let mut saved = Settings::default();
+        saved.sensitivity = 2.25;
+        saved.save_to(&path).unwrap();
+        saved.sensitivity = 1.75;
+        saved.save_to(&path).unwrap();
+        std::fs::write(&path, b"{not valid json").unwrap();
+        let recovered = Settings::load_from(&path);
+        assert!((recovered.sensitivity - 2.25).abs() < 0.001);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

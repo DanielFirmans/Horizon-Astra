@@ -407,21 +407,35 @@ pub fn call(home: &Path, op: &str, id: &str, arg: &str) -> io::Result<Value> {
 
 fn copy_recursive(source: &Path, target: &Path) -> io::Result<()> {
     if source.is_dir() {
+        let created = !target.exists();
         fs::create_dir_all(target)?;
-        for entry in fs::read_dir(source)? {
-            let entry = entry?;
-            let path = entry.path();
-            let dest = target.join(entry.file_name());
-            if path.is_dir() {
-                copy_recursive(&path, &dest)?;
-            } else if path.is_file() {
-                fs::copy(&path, &dest)?;
+        let res = (|| -> io::Result<()> {
+            for entry in fs::read_dir(source)? {
+                let entry = entry?;
+                let path = entry.path();
+                let dest = target.join(entry.file_name());
+                let kind = entry.file_type()?;
+                if kind.is_dir() {
+                    copy_recursive(&path, &dest)?;
+                } else if kind.is_file() {
+                    fs::copy(&path, &dest)?;
+                } else {
+                    log::warn!("Skipping unsupported entry during copy: {}", path.display());
+                }
             }
+            Ok(())
+        })();
+        if res.is_err() && created {
+            let _ = fs::remove_dir_all(target);
         }
+        res
     } else {
-        fs::copy(source, target)?;
+        if let Err(e) = fs::copy(source, target) {
+            let _ = fs::remove_file(target);
+            return Err(e);
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn rename_new(source: &Path, target: &Path) -> io::Result<()> {

@@ -191,7 +191,7 @@ impl Flags {
                 super::dedicated::panic_message(panic.as_ref())
             ),
         };
-        *self.failure.lock().unwrap() = Some(message.clone());
+        *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.clone());
         self.request_stop();
         Err(message)
     }
@@ -435,13 +435,23 @@ impl Integrated {
     }
     /// `IntegratedServer.tickServer` skips the world while the game is paused.
     pub fn set_paused(&self, paused: bool) {
-        let split = !self.flags.split_players.lock().unwrap().is_empty();
+        let split = !self
+            .flags
+            .split_players
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty();
         self.flags.paused.store(paused && !split, Ordering::Relaxed);
     }
     /// Whether splitscreen players are joined: while any is, the game runs even behind a
     /// pause menu, so no window may stop ticking for one (`set_paused`, `pauses_game`).
     pub fn has_split_players(&self) -> bool {
-        !self.flags.split_players.lock().unwrap().is_empty()
+        !self
+            .flags
+            .split_players
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
     }
     /// Splitscreen: `name` left; the game pauses again once every such player has. The owner's
     /// permissions it was given go with it (a LAN player could otherwise join under that name).
@@ -450,7 +460,7 @@ impl Integrated {
         self.flags
             .split_players
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .retain(|&u| u != uuid);
         self.call(move |g| {
             if let Some(host) = g.lan.as_mut() {
@@ -463,7 +473,11 @@ impl Integrated {
     /// the owner's permissions. `None` once the server has stopped.
     pub fn join_split(&self, name: &str) -> Option<horizon_protocol::connection::Pipe> {
         let uuid = horizon_protocol::crypto::offline_uuid(name);
-        self.flags.split_players.lock().unwrap().push(uuid);
+        self.flags
+            .split_players
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(uuid);
         self.flags.export_ticks.interrupt();
         let pipe = self
             .call(move |g| {
@@ -1250,7 +1264,7 @@ impl Game<'_> {
                     // everything (saveEverything, without flushing), as an
                     // autosave does.
                     log::info!("Saving and pausing game...");
-                    self.save_game_if_storage_healthy(false)?;
+                    self.save_game_if_storage_healthy(cfg!(target_os = "android"))?;
                 }
                 was_paused = paused;
                 if paused {
@@ -1289,7 +1303,7 @@ impl Game<'_> {
             self.publish_load_view();
             self.wait_for_next_server_tick(&mut next, paused);
         }
-        let failure = flags.failure.lock().unwrap().clone();
+        let failure = flags.failure.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(error) = failure {
             let finished = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 self.finish_server_capture();
@@ -1460,13 +1474,13 @@ impl Game<'_> {
             // Registered local seats share this computer; the vanilla LAN capacity still
             // applies to other connections when the world is published.
             bypasses_limit: Some(Arc::new(move |uuid| {
-                local_players.split_players.lock().unwrap().contains(&uuid)
+                local_players.split_players.lock().unwrap_or_else(|e| e.into_inner()).contains(&uuid)
             })),
             gate: Some(Arc::new(move |address, uuid, _| {
                 refused(
                     uuid == owner,
                     published.published.load(Ordering::Relaxed) != 0,
-                    published.split_players.lock().unwrap().contains(&uuid),
+                    published.split_players.lock().unwrap_or_else(|e| e.into_inner()).contains(&uuid),
                     address == horizon_client::lan::conn::MEMORY_ADDRESS,
                 )
                 .then(|| translatable("multiplayer.disconnect.not_whitelisted", &[]))
@@ -1933,7 +1947,7 @@ impl Game<'_> {
             let level = if allow { 4 } else { 0 };
             host.hub.ops.insert(owner, level);
             // Splitscreen seats have the owner's permissions (`join_split`): they follow it.
-            for &seat in flags.split_players.lock().unwrap().iter() {
+            for &seat in flags.split_players.lock().unwrap_or_else(|e| e.into_inner()).iter() {
                 host.hub.ops.insert(seat, level);
             }
             if published {
