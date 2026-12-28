@@ -927,6 +927,18 @@ fn apply_fog(color: vec4<f32>, spherical: f32, cylindrical: f32) -> vec4<f32> {
     let in = from_wire(wire);
     return solid_color(in);
 }
+// Adreno Vulkan cutout fast-path: identical to `fs_solid` when no drawn instance is fading,
+// skipping `dpdx(in.local)`, `dpdy(in.local)`, and `faded(...)` per fragment.
+@fragment fn fs_cutout_static(wire: TerrainWire) -> @location(0) vec4<f32> {
+    let in = from_wire(wire);
+    let du = dpdx(in.uv);
+    let dv = dpdy(in.uv);
+    let texel = sprite_at(in.uv, in.layer & 0x7fffu, du, dv);
+    var color = texel * in.color;
+    color = mix(globals.fog_color * vec4(1.0, 1.0, 1.0, color.a), color, in.visibility);
+    if color.a < 0.5 && (in.layer & 0x8000u) == 0u { discard; }
+    return solid_finish(in, texel, color, du, dv);
+}
 // Shader alpha-to-coverage leaves colour alpha available for HDR's light codes.
 // Smooth the cutout threshold over its pixel footprint, then retain 0..4 samples.
 fn cutout_coverage(alpha: f32, opaque: bool) -> u32 {

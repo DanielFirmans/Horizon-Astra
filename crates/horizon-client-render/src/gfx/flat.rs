@@ -149,6 +149,7 @@ pub struct Flat {
     /// then the rest.
     pub solid_opaque: SolidPipeline,
     pub solid_cutout: SolidPipeline,
+    pub solid_cutout_static: Option<SolidPipeline>,
     /// The solid draws as the water mirror's camera draws them (`fs_solid_mirror`).
     pub solid_mirror: wgpu::RenderPipeline,
     pub translucent: wgpu::RenderPipeline,
@@ -739,6 +740,7 @@ impl Flat {
             solid: all,
             solid_opaque: opaque,
             solid_cutout: cutout,
+            solid_cutout_static: None,
             solid_mirror: mirror,
             translucent,
             flipped: super::world_views::Flipped {

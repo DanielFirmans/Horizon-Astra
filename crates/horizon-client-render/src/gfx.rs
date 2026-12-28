@@ -449,12 +449,15 @@ fn metal_solid_bounds(
 /// opaque and cutout passes. Metal is just the API on a Mac — Intel and AMD
 /// Macs use it too, with no tiled-memory discard penalty. Metal reports no PCI
 /// vendor, so the name is what tells Apple's GPUs apart.
+fn adreno_vulkan_android(info: &wgpu::AdapterInfo) -> bool {
+    cfg!(target_os = "android")
+        && info.backend == wgpu::Backend::Vulkan
+        && info.name.contains("Adreno")
+}
+
 fn tiled_solid_gpu(info: &wgpu::AdapterInfo) -> bool {
     (info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple"))
-        || (cfg!(target_os = "android")
-            && info.backend == wgpu::Backend::Vulkan
-            && info.name.contains("Adreno")
-            && crate::android_runtime::adreno_split_solid())
+        || (adreno_vulkan_android(info) && crate::android_runtime::adreno_split_solid())
 }
 
 /// The vertices flat draws bind for a call's page key: a page of the section arena, or of
@@ -2164,6 +2167,7 @@ pub struct Renderer {
     /// `solid` split in two passes for the world pass (terrain.wgsl's `opaque_quad`).
     solid_opaque: SolidPipeline,
     solid_cutout: SolidPipeline,
+    solid_cutout_static: Option<SolidPipeline>,
     translucent: wgpu::RenderPipeline,
     /// Flat section draws (`flat`), where multi-draw is emulated.
     flat: Option<flat::Flat>,
@@ -5645,6 +5649,21 @@ impl Renderer {
             )
             .map(|mut flat| {
                 flat.direct = flat::draws_direct(&info, indirect_execution);
+                if adreno_vulkan_android(&info) {
+                    let layout = kept.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("Horizon terrain layout (flat cutout static)"),
+                        bind_group_layouts: &[Some(&bindings), Some(&flat.draw_layout)],
+                        ..Default::default()
+                    });
+                    flat.solid_cutout_static = Some(solid_in(
+                        &layout,
+                        "Terrain solid cutout static (flat)",
+                        "vs_section_flat_cutout",
+                        "fs_cutout_static",
+                        &[],
+                        wgpu::Face::Back,
+                    ));
+                }
                 flat
             })
         } else {
@@ -5686,7 +5705,7 @@ impl Renderer {
                 // Measured needs the GPU's times; without them nothing changes.
                 .filter(|&mode| mode == quad_cull::Mode::Always || gpu_timer.is_some()),
         );
-        let (solid, solid_opaque, solid_cutout, solid_mirror, flipped, quad_cull) = match &flat {
+        let (solid, solid_opaque, solid_cutout, solid_cutout_static, solid_mirror, flipped, quad_cull) = match &flat {
             Some(f) => {
                 let pulled_layout = kept.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Horizon terrain layout (pulled)"),
@@ -5712,6 +5731,14 @@ impl Renderer {
                         "fs_solid",
                         back,
                     );
+                    let solid_cutout_static = adreno_vulkan_android(&adapter_info).then(|| {
+                        section(
+                            "Terrain solid cutout static",
+                            "vs_section_cutout",
+                            "fs_cutout_static",
+                            back,
+                        )
+                    });
                     let solid_mirror = pipeline_in(
                         &pulled_layout,
                         "Terrain solid (mirrored)",
@@ -5734,6 +5761,7 @@ impl Renderer {
                     solid,
                     solid_opaque,
                     solid_cutout,
+                    solid_cutout_static,
                     solid_mirror,
                     flipped,
                     quad_cull,
@@ -5742,10 +5770,21 @@ impl Renderer {
             None => {
                 let (solid, solid_opaque, solid_cutout, solid_mirror, flipped) =
                     buffered.unwrap_or_else(buffered_solids);
+                let solid_cutout_static = adreno_vulkan_android(&adapter_info).then(|| {
+                    solid_in(
+                        &layout,
+                        "Terrain solid cutout static",
+                        "vs_terrain_cutout",
+                        "fs_cutout_static",
+                        &terrain_buffers,
+                        wgpu::Face::Back,
+                    )
+                });
                 (
                     solid,
                     solid_opaque,
                     solid_cutout,
+                    solid_cutout_static,
                     solid_mirror,
                     flipped,
                     None,
@@ -5990,6 +6029,7 @@ impl Renderer {
             solid,
             solid_opaque,
             solid_cutout,
+            solid_cutout_static,
             translucent,
             flat_on: flat.is_some(),
             packed_quads,
@@ -12128,6 +12168,13 @@ impl Renderer {
                     // in two-phase Hi-Z frames this keeps LOD depth out of Phase 1's Hi-Z pyramid
                     // (preventing false occlusion during near-section/LOD crossfades) while letting
                     // early-Z reject LOD fragments behind all near terrain.
+                    let any_fading = self.origins.iter().any(|o| o[3] < 0.0);
+                    let cutout_pipeline = self
+                        .solid_cutout_static
+                        .as_ref()
+                        .filter(|_| !any_fading)
+                        .unwrap_or(&self.solid_cutout)
+                        .get(hdr);
                     let (lod_first, lod_cutout) =
                         mesh_lod_solid_ranges(split_solid, opaque_end, cutout_start, solid_draws);
                     if !lod_first.is_empty() || !lod_cutout.is_empty() {
@@ -12147,7 +12194,7 @@ impl Renderer {
                                 );
                             }
                             if !lod_cutout.is_empty() {
-                                pass.set_pipeline(self.solid_cutout.get(hdr));
+                                pass.set_pipeline(cutout_pipeline);
                                 self.draw_solid_sections(
                                     &mut pass,
                                     &self.indirect,
@@ -12171,6 +12218,13 @@ impl Renderer {
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                 }
                 Some(flat) => {
+                    let any_fading = self.origins.iter().any(|o| o[3] < 0.0);
+                    let flat_cutout_pipeline = flat
+                        .solid_cutout_static
+                        .as_ref()
+                        .filter(|_| !any_fading)
+                        .unwrap_or(&flat.solid_cutout)
+                        .get(hdr);
                     let vertices = flat_vertices(&self.arena, self.translucent_arena.as_ref());
                     // Without a pack, on Metal, the opaque pass, then the cutout one
                     // (terrain.wgsl's `opaque_quad`), each over phase 1's and phase 2's
@@ -12198,7 +12252,7 @@ impl Renderer {
                         None if split_solid => &[
                             (flat.solid_opaque.get(hdr), 0..opaque, 0..phase2_split),
                             (
-                                flat.solid_cutout.get(hdr),
+                                flat_cutout_pipeline,
                                 cutout..flat.phase1_calls,
                                 phase2_split..phase2_calls,
                             ),
@@ -12268,6 +12322,13 @@ impl Renderer {
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                 }
                 None => {
+                    let any_fading = self.origins.iter().any(|o| o[3] < 0.0);
+                    let cutout_pipeline = self
+                        .solid_cutout_static
+                        .as_ref()
+                        .filter(|_| !any_fading)
+                        .unwrap_or(&self.solid_cutout)
+                        .get(hdr);
                     // Without a native material, on Metal, the opaque pass, then the
                     // cutout one (terrain.wgsl's `opaque_quad`), each over phase 1's
                     // and phase 2's lists with quads for it. Lists laid out for a split
@@ -12287,7 +12348,7 @@ impl Renderer {
                                 phase1_draws..phase2_cutout,
                             ),
                             (
-                                self.solid_cutout.get(hdr),
+                                cutout_pipeline,
                                 cutout..phase1_draws,
                                 phase2_cutout..solid_draws,
                             ),
