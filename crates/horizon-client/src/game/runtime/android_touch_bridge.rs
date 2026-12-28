@@ -95,6 +95,8 @@ pub(in crate::game) struct AndroidTouchHeld {
     creative_selected_right_half: bool,
     creative_last_right_tap: Option<(usize, Instant)>,
     creative_right_slides: Vec<(horizon_client::items::ItemStack, usize, usize, Instant)>,
+    /// Tracks direct vertical swipe scrolling inside the Creative catalog grid: (id, start_y, last_y).
+    creative_catalog_scroll: Option<(u64, f32, f32)>,
     /// Cached FPS & SmartF3 strings updated ~4Hz to eliminate per-frame format!() allocations.
     cached_fps_text: String,
     cached_f3_l1: String,
@@ -799,6 +801,7 @@ impl Game<'_> {
         self.android_touch_held.creative_selected_right_half = false;
         self.android_touch_held.creative_last_right_tap = None;
         self.android_touch_held.creative_right_slides.clear();
+        self.android_touch_held.creative_catalog_scroll = None;
         self.android_touch_held.slot_touch_down = None;
         self.android_touch_held.slot_touch_picked = None;
         self.android_touch_held.slot_touch_spread = None;
@@ -1712,12 +1715,51 @@ impl Game<'_> {
                     }
                 }
                 TouchPhase::Moved => {
+                    // Direct vertical swipe scrolling inside the Creative catalog grid (Gambar 5).
+                    if let Some((sid, start_y, last_y)) = self.android_touch_held.creative_catalog_scroll
+                        && sid == touch.id
+                    {
+                        let step_dy = p_gui[1] - last_y;
+                        if step_dy.abs() > 0.25 {
+                            let lines = (step_dy / 14.0).clamp(-4.0, 4.0);
+                            self.handle_window_event_inner(
+                                event_loop,
+                                WindowEvent::MouseWheel {
+                                    device_id: DeviceId::dummy(),
+                                    delta: MouseScrollDelta::LineDelta(0.0, lines),
+                                    phase: TouchPhase::Moved,
+                                },
+                            );
+                        }
+                        self.android_touch_held.creative_catalog_scroll = Some((sid, start_y, p_gui[1]));
+                        return true;
+                    }
                     if let Some((gid, start, slot_opt, item_opt, mut lifted, on_right, mut splitting)) =
                         self.android_touch_held.creative_gesture.clone()
                         && gid == touch.id
                     {
-                        let dist = (p_gui[0] - start[0]).hypot(p_gui[1] - start[1]);
+                        let dx = p_gui[0] - start[0];
+                        let dy = p_gui[1] - start[1];
+                        let dist = dx.hypot(dy);
                         if !on_right {
+                            // Vertical swipe inside catalog grid scrolls items (Starling on_item_grid behavior).
+                            if !lifted && dy.abs() > 6.0 && dy.abs() > dx.abs() * 1.15 {
+                                self.android_touch_held.creative_gesture = None;
+                                self.android_touch_held.creative_gesture_started = None;
+                                self.android_touch_held.creative_gesture_half = false;
+                                let lines = (dy / 14.0).clamp(-4.0, 4.0);
+                                self.handle_window_event_inner(
+                                    event_loop,
+                                    WindowEvent::MouseWheel {
+                                        device_id: DeviceId::dummy(),
+                                        delta: MouseScrollDelta::LineDelta(0.0, lines),
+                                        phase: TouchPhase::Moved,
+                                    },
+                                );
+                                self.android_touch_held.creative_catalog_scroll =
+                                    Some((gid, start[1], p_gui[1]));
+                                return true;
+                            }
                             if !lifted && dist > 5.0 && let Some(ref st) = item_opt {
                                 let mut full = st.clone();
                                 full.count = horizon_client::menu::item_max_stack(
@@ -1771,12 +1813,30 @@ impl Game<'_> {
                                 self.android_creative_split_add_slot(rslot);
                             }
                         }
+                        // Always keep cursor synced with the finger while dragging a floating item (fixes Gambar 1-3!).
+                        if lifted && !splitting {
+                            self.handle_window_event_inner(
+                                event_loop,
+                                WindowEvent::CursorMoved {
+                                    device_id: DeviceId::dummy(),
+                                    position: touch.location,
+                                },
+                            );
+                        }
                         self.android_touch_held.creative_gesture =
                             Some((gid, start, slot_opt, item_opt, lifted, on_right, splitting));
                         return true;
                     }
                 }
                 TouchPhase::Cancelled => {
+                    if self
+                        .android_touch_held
+                        .creative_catalog_scroll
+                        .is_some_and(|(sid, _, _)| sid == touch.id)
+                    {
+                        self.android_touch_held.creative_catalog_scroll = None;
+                        return true;
+                    }
                     if let Some((gid, _, slot_opt, _, lifted, on_right, splitting)) =
                         self.android_touch_held.creative_gesture.take()
                         && gid == touch.id
@@ -1801,10 +1861,25 @@ impl Game<'_> {
                                 self.send_creative_slots();
                             }
                         }
+                        self.handle_window_event_inner(
+                            event_loop,
+                            WindowEvent::CursorMoved {
+                                device_id: DeviceId::dummy(),
+                                position: winit::dpi::PhysicalPosition::new(-1000.0, -1000.0),
+                            },
+                        );
                         return true;
                     }
                 }
                 TouchPhase::Ended => {
+                    if self
+                        .android_touch_held
+                        .creative_catalog_scroll
+                        .is_some_and(|(sid, _, _)| sid == touch.id)
+                    {
+                        self.android_touch_held.creative_catalog_scroll = None;
+                        return true;
+                    }
                     if let Some((gid, _, slot_opt, item_opt, lifted, on_right, splitting)) =
                         self.android_touch_held.creative_gesture.take()
                         && gid == touch.id
@@ -1819,10 +1894,30 @@ impl Game<'_> {
                         let over_trash = near_right_trash(p_gui);
                         let on_catalog = self.android_creative_on_catalog_grid(&scratch, p_gui);
                         if splitting {
-                            self.android_creative_split_commit();
+                            let spread_slides = self.android_creative_split_commit();
+                            if !spread_slides.is_empty() {
+                                let now = Instant::now();
+                                self.android_touch_held
+                                    .creative_right_slides
+                                    .retain(|(_, _, _, t)| now.duration_since(*t).as_millis() < 150);
+                                for (st, from, to) in spread_slides {
+                                    self.android_touch_held
+                                        .creative_right_slides
+                                        .push((st, from, to, now));
+                                }
+                            }
                             self.android_touch_held.creative_selected_right = None;
                             self.android_touch_held.creative_selected_right_half = false;
                             return true;
+                        }
+                        if lifted {
+                            self.handle_window_event_inner(
+                                event_loop,
+                                WindowEvent::CursorMoved {
+                                    device_id: DeviceId::dummy(),
+                                    position: winit::dpi::PhysicalPosition::new(-1000.0, -1000.0),
+                                },
+                            );
                         }
                         if !on_right {
                             if !lifted {
@@ -2199,18 +2294,6 @@ impl Game<'_> {
 
         // 7. Universal vertical touch scrolling + menu touch-to-pointer forwarding
         let recipe_open = self.level.recipe_book.open.iter().any(|&o| o);
-        // Never treat background/tab drags on Creative as scroll wheel events:
-        // only direct drags starting inside the middle scrollbar track move the bar.
-        let scrollable_menu = matches!(
-            self.screen,
-            Screen::Options
-                | Screen::Stats
-                | Screen::Chat
-                | Screen::Friends
-                | Screen::Social
-                | Screen::ServerLinks
-        ) || self.title.is_some()
-            || recipe_open;
         let (cox, coy) = if self.screen == Screen::Creative {
             if self.creative_split_fit(scratch.width) {
                 Self::creative_split_origin(&scratch, false)
@@ -2220,6 +2303,25 @@ impl Game<'_> {
         } else {
             (0.0, 0.0)
         };
+        let on_creative_catalog_grid = self.screen == Screen::Creative
+            && !self.creative_inventory_open()
+            && p_gui[0] >= cox + 8.0
+            && p_gui[0] < cox + 8.0 + 9.0 * 18.0
+            && p_gui[1] >= coy + 17.0
+            && p_gui[1] < coy + 17.0 + if self.creative_split_fit(scratch.width) { 6.0 } else { 5.0 } * 18.0;
+        // Allow direct vertical swipe scroll inside the Creative catalog grid (Gambar 5),
+        // while keeping background/tabs/gap/right-panel strictly non-scrollable.
+        let scrollable_menu = matches!(
+            self.screen,
+            Screen::Options
+                | Screen::Stats
+                | Screen::Chat
+                | Screen::Friends
+                | Screen::Social
+                | Screen::ServerLinks
+        ) || on_creative_catalog_grid
+            || self.title.is_some()
+            || recipe_open;
         let on_creative_scrollbar = self.screen == Screen::Creative
             && self
                 .creative_screen
@@ -4532,7 +4634,7 @@ impl Game<'_> {
         const HOLD_MS: f32 = 450.0;
         const SLIDE_MS: f32 = 150.0;
 
-        // 1. Live hold progress bar (14x2 dark track + green fill) while finger rests on a slot.
+        // 1. Live hold progress bar (14x2 dark track + green fill) INSIDE top of slot (Starling slots.rs:918-919).
         if let Some((_, _, _, Some(slot), _, at, false, false)) = self.android_touch_held.slot_touch_down
             && slot != 200
             && !(self.creative_tab_open() && slot >= Creative::DISPLAY)
@@ -4541,18 +4643,20 @@ impl Game<'_> {
             let p = (at.elapsed().as_secs_f32() * 1000.0 / HOLD_MS).clamp(0.0, 1.0);
             if p > 0.10 {
                 let x = c[0] - 7.0;
-                let y = c[1] - 11.0;
-                hud.fill(&self.gui.atlas, x, y, 14.0, 2.0, rgba(0, 0, 0, 190));
-                hud.fill(&self.gui.atlas, x, y, 14.0 * p, 2.0, rgba(0x55, 0xFF, 0x55, 255));
+                let y = c[1] - 7.0;
+                hud.fill(&self.gui.atlas, x, y, 14.0, 2.0, rgba(60, 60, 60, 255));
+                hud.fill(&self.gui.atlas, x, y, 14.0 * p, 2.0, rgba(85, 255, 85, 255));
             }
         }
 
-        // 2. Picked slot frame: crisp white 1px border (18x18) + alpha 60 white fill (+ 14x2/7x2 green half bar ONLY when half).
+        // 2. Picked slot frame: crisp white 1px border (18x18) + alpha 60 white fill (+ 14x2/7x2 green half bar INSIDE top when half).
+        let mut picked_slot_y: Option<f32> = None;
         if let Some((slot, half, _)) = self.android_touch_held.slot_touch_picked
             && let Some(c) = self.android_slot_center(hud, slot)
         {
             let x = c[0] - 8.0;
             let y = c[1] - 8.0;
+            picked_slot_y = Some(y);
             let white = rgba(255, 255, 255, 255);
             hud.fill(&self.gui.atlas, x, y, 16.0, 16.0, rgba(255, 255, 255, 60));
             hud.fill(&self.gui.atlas, x - 1.0, y - 1.0, 18.0, 1.0, white);
@@ -4560,8 +4664,8 @@ impl Game<'_> {
             hud.fill(&self.gui.atlas, x - 1.0, y, 1.0, 16.0, white);
             hud.fill(&self.gui.atlas, x + 16.0, y, 1.0, 16.0, white);
             if half {
-                hud.fill(&self.gui.atlas, x + 1.0, y - 3.0, 14.0, 2.0, rgba(0, 0, 0, 190));
-                hud.fill(&self.gui.atlas, x + 1.0, y - 3.0, 7.0, 2.0, rgba(0x55, 0xFF, 0x55, 255));
+                hud.fill(&self.gui.atlas, x + 1.0, y + 1.0, 14.0, 2.0, rgba(60, 60, 60, 255));
+                hud.fill(&self.gui.atlas, x + 1.0, y + 1.0, 7.0, 2.0, rgba(85, 255, 85, 255));
             }
         }
 
@@ -4602,7 +4706,7 @@ impl Game<'_> {
             }
         }
 
-        // 4. Ease-out cubic sliding stack feedback (150ms).
+        // 4. Ease-out cubic sliding stack feedback (150ms, covers destination slot grey matching Starling slots.rs:882-883).
         let now = Instant::now();
         self.android_touch_held
             .slot_touch_slides
@@ -4610,20 +4714,22 @@ impl Game<'_> {
         let slides: Vec<_> = self.android_touch_held.slot_touch_slides.clone();
         for (st, from, to, t) in slides {
             if let (Some(a), Some(b)) = (self.android_slot_center(hud, from), self.android_slot_center(hud, to)) {
+                hud.fill(&self.gui.atlas, b[0] - 8.0, b[1] - 8.0, 16.0, 16.0, rgba(139, 139, 139, 255));
                 let raw = (now.duration_since(t).as_secs_f32() * 1000.0 / SLIDE_MS).clamp(0.0, 1.0);
                 let ease = 1.0 - (1.0 - raw).powi(3);
                 let x = a[0] + (b[0] - a[0]) * ease - 8.0;
                 let y = a[1] + (b[1] - a[1]) * ease - 8.0;
-                self.draw_item_icon(hud, &st, x, y, -1, false);
+                self.draw_item(hud, &st, x, y);
             }
         }
 
-        // 5. Docked purple tooltip cleanly outside the window (right -> left -> bottom fallback + word wrap).
+        // 5. Docked purple tooltip cleanly outside the window (exact Starling slots.rs:921-947 offset).
         if let Some((slot, _, _)) = self.android_touch_held.slot_touch_picked
             && self.android_touch_held.slot_touch_spread.is_none()
             && self.carried.is_none()
             && let Some(st) = self.android_slot_stack(slot)
         {
+            const GAP: f32 = 8.0;
             let name = self.stack_hover_name(&st);
             let (ox, oy) = self.inventory_origin(hud);
             let win_w = if self.screen == Screen::Creative {
@@ -4631,16 +4737,10 @@ impl Game<'_> {
             } else {
                 self.native_screen_width().unwrap_or(176.0)
             };
-            let right_x = ox + win_w + 6.0;
-            let space_right = hud.width - right_x - 8.0;
-            let space_left = ox - 12.0;
-            let max_w = if space_right >= 56.0 {
-                space_right
-            } else if space_left >= 56.0 {
-                space_left
-            } else {
-                (hud.width - 16.0).max(48.0)
-            };
+            let right_edge = ox + win_w;
+            let room_right = hud.width - right_edge - GAP - 4.0;
+            let room_left = ox - GAP - 4.0;
+            let max_w = room_right.max(room_left).max(60.0);
             let mut lines: Vec<String> = Vec::new();
             let mut cur = String::new();
             for word in name.split_whitespace() {
@@ -4663,18 +4763,16 @@ impl Game<'_> {
                 .iter()
                 .map(|l| HudBatch::text_width(&self.gui.atlas, l))
                 .fold(0.0_f32, f32::max);
-            if space_right >= 56.0 {
-                let ty = (oy + 56.0).clamp(4.0, (hud.height - 20.0).max(4.0));
-                self.tooltip(hud, &joined, right_x, ty);
-            } else if space_left >= 56.0 {
-                let lx = (ox - tw - 12.0).max(4.0);
-                let ty = (oy + 56.0).clamp(4.0, (hud.height - 20.0).max(4.0));
-                self.tooltip(hud, &joined, lx, ty);
+            let base_y = picked_slot_y.unwrap_or(oy + 56.0);
+            let (tx, ty) = if tw <= room_right {
+                (right_edge + GAP, base_y + 4.0)
+            } else if tw <= room_left {
+                (ox - GAP - tw, base_y + 4.0)
             } else {
-                let bx = (ox + (win_w - tw) * 0.5).max(4.0);
-                let by = (oy + self.screen_height() + 6.0).min((hud.height - 20.0).max(4.0));
-                self.tooltip(hud, &joined, bx, by);
-            }
+                ((ox + (win_w - tw) * 0.5).max(4.0), oy + self.screen_height() + GAP)
+            };
+            // tooltip() offsets (+12, -12) from the passed point; compensate so box docks cleanly at (tx, ty).
+            self.tooltip(hud, &joined, tx - 12.0, ty + 12.0);
         }
     }
 }

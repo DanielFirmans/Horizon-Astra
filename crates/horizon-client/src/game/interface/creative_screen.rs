@@ -596,15 +596,16 @@ impl Game<'_> {
     /// Exact Starling QUICK_CRAFT spread: origin slot (`valid_slots[0]`) is NOT part of the
     /// divisor, so 64 dragged over 6 empty slots gives 10 each with 4 returned to origin (`4,10,10,10,10,10,10`).
     #[cfg(target_os = "android")]
-    pub(super) fn android_creative_split_commit(&mut self) {
+    pub(super) fn android_creative_split_commit(&mut self) -> Vec<(ItemStack, usize, usize)> {
+        let mut slides = Vec::new();
         let slots = CREATIVE_SPLIT_SLOTS.with(|c| std::mem::take(&mut *c.borrow_mut()));
         let base_item = CREATIVE_SPLIT_ITEM.with(|c| c.borrow_mut().take());
         let picked_total = CREATIVE_SPLIT_BASE.with(|c| c.replace(0));
         let Some(template) = base_item else {
-            return;
+            return slides;
         };
         if slots.len() <= 1 || picked_total == 0 {
-            return;
+            return slides;
         }
         let origin = slots[0];
         let max_stack = horizon_client::menu::item_max_stack(
@@ -623,7 +624,7 @@ impl Game<'_> {
             })
             .collect();
         if targets.is_empty() {
-            return;
+            return slides;
         }
         let origin_have = self
             .android_creative_right_stack(origin)
@@ -632,11 +633,11 @@ impl Game<'_> {
             .unwrap_or(0);
         let pool = picked_total.min(origin_have);
         if pool == 0 {
-            return;
+            return slides;
         }
         let share = pool / targets.len() as u32;
         if share == 0 {
-            return;
+            return slides;
         }
         let mut taken = 0u32;
         for slot in targets {
@@ -654,14 +655,21 @@ impl Game<'_> {
             } else {
                 &mut self.inventory[slot]
             };
-            match dst {
+            let slide_count = match dst {
                 None => {
                     let mut st = template.clone();
                     st.count = give;
                     *dst = Some(st);
+                    give
                 }
-                Some(ex) => ex.count += give,
-            }
+                Some(ex) => {
+                    ex.count += give;
+                    ex.count
+                }
+            };
+            let mut sl = template.clone();
+            sl.count = slide_count;
+            slides.push((sl, origin, slot));
             taken += give;
         }
         if taken > 0 {
@@ -681,6 +689,7 @@ impl Game<'_> {
                 self.send_creative_slots();
             }
         }
+        slides
     }
     pub(super) fn creative_origin(batch: &HudBatch) -> (f32, f32) {
         let (x, y) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
@@ -1224,31 +1233,33 @@ impl Game<'_> {
                 self.draw_slot_highlight(batch, true, tx, ty, None);
             }
 
-            // Crisp white 1px selection border + alpha 60 fill on selected right-panel slot (+ 14x2/7x2 green half bar ONLY when half).
+            // Crisp white 1px selection border + alpha 60 fill on selected right-panel slot (+ 14x2/7x2 green half bar INSIDE top of slot when half).
             let (sel_right, sel_right_half) = self.android_creative_selected_right();
             let white = rgba(255, 255, 255, 255);
+            let mut docked_slot_y: Option<f32> = None;
             if let Some(rs) = sel_right
                 && let Some((dx, dy)) = Self::creative_right_slot_pos(rs)
             {
                 let (sx, sy) = (rx + dx, ry + dy);
+                docked_slot_y = Some(sy);
                 batch.fill(&self.gui.atlas, sx, sy, 16.0, 16.0, rgba(255, 255, 255, 60));
                 batch.fill(&self.gui.atlas, sx - 1.0, sy - 1.0, 18.0, 1.0, white);
                 batch.fill(&self.gui.atlas, sx - 1.0, sy + 16.0, 18.0, 1.0, white);
                 batch.fill(&self.gui.atlas, sx - 1.0, sy, 1.0, 16.0, white);
                 batch.fill(&self.gui.atlas, sx + 16.0, sy, 1.0, 16.0, white);
                 if sel_right_half {
-                    batch.fill(&self.gui.atlas, sx + 1.0, sy - 3.0, 14.0, 2.0, rgba(0, 0, 0, 190));
-                    batch.fill(&self.gui.atlas, sx + 1.0, sy - 3.0, 7.0, 2.0, rgba(0x55, 0xFF, 0x55, 255));
+                    batch.fill(&self.gui.atlas, sx + 1.0, sy + 1.0, 14.0, 2.0, rgba(60, 60, 60, 255));
+                    batch.fill(&self.gui.atlas, sx + 1.0, sy + 1.0, 7.0, 2.0, rgba(85, 255, 85, 255));
                 }
             }
 
-            // Live 450ms green hold bar while resting on a right-panel slot.
+            // Live 450ms green hold bar INSIDE top of slot while resting on a right-panel slot.
             if let Some((hs, p)) = self.android_creative_hold_preview()
                 && let Some((dx, dy)) = Self::creative_right_slot_pos(hs)
             {
-                let (sx, sy) = (rx + dx + 1.0, ry + dy - 3.0);
-                batch.fill(&self.gui.atlas, sx, sy, 14.0, 2.0, rgba(0, 0, 0, 190));
-                batch.fill(&self.gui.atlas, sx, sy, 14.0 * p, 2.0, rgba(0x55, 0xFF, 0x55, 255));
+                let (sx, sy) = (rx + dx + 1.0, ry + dy + 1.0);
+                batch.fill(&self.gui.atlas, sx, sy, 14.0, 2.0, rgba(60, 60, 60, 255));
+                batch.fill(&self.gui.atlas, sx, sy, 14.0 * p, 2.0, rgba(85, 255, 85, 255));
             }
 
             // Live preview of exact Starling QUICK_CRAFT spread (origin [0] and result 200 excluded from divisor).
@@ -1306,20 +1317,21 @@ impl Game<'_> {
                 }
             }
 
-            // Ease-out cubic 150ms sliding stack feedback on Split Creative right panel.
+            // Ease-out cubic 150ms sliding stack feedback (exact Starling: cover destination slot grey while flying).
             for (st, from, to, ease) in self.android_creative_take_active_slides() {
                 if let (Some((ax, ay)), Some((bx, by))) =
                     (Self::creative_right_slot_pos(from), Self::creative_right_slot_pos(to))
                 {
+                    batch.fill(&self.gui.atlas, rx + bx, ry + by, 16.0, 16.0, rgba(139, 139, 139, 255));
                     let sx = rx + ax + (bx - ax) * ease;
                     let sy = ry + ay + (by - ay) * ease;
-                    self.draw_item_icon(batch, &st, sx, sy, -1, false);
+                    self.draw_item(batch, &st, sx, sy);
                 }
             }
 
             // Keep carried stack strictly ON TOP of both windows (Starling 1gi667.jpg).
             self.draw_carried(batch);
-            // Dock item name cleanly at far RIGHT outside the right Inventory panel (Starling l84687.jpg, ynbyq7.jpg).
+            // Dock item name cleanly at far RIGHT outside the right Inventory panel (exact Starling slots.rs:921-947).
             let docked_name = if over_trash {
                 Some(self.translate_with_fallback("inventory.binSlot", "Destroy Item"))
             } else if let Some(ref item) = right_tip {
@@ -1332,8 +1344,12 @@ impl Game<'_> {
                 CREATIVE_SELECTED_NAME.with(|c| c.borrow().clone())
             };
             if let Some(name) = docked_name {
-                let tx = rx + Creative::WIDTH + 6.0;
-                let max_w = (batch.width - tx - 10.0).max(40.0);
+                const GAP: f32 = 8.0;
+                let right_edge = rx + Creative::WIDTH;
+                let left_edge = ox;
+                let room_right = batch.width - right_edge - GAP - 4.0;
+                let room_left = left_edge - GAP - 4.0;
+                let max_w = room_right.max(room_left).max(60.0);
                 let mut lines: Vec<String> = Vec::new();
                 let mut cur = String::new();
                 for word in name.split_whitespace() {
@@ -1351,21 +1367,21 @@ impl Game<'_> {
                 if !cur.is_empty() {
                     lines.push(cur);
                 }
-                let ty = (ry + 60.0).clamp(4.0, (batch.height - 20.0).max(4.0));
-                if batch.width - tx >= 48.0 {
-                    let joined = lines.join("\n");
-                    self.tooltip(batch, &joined, tx, ty);
+                let joined = lines.join("\n");
+                let tw = lines
+                    .iter()
+                    .map(|l| HudBatch::text_width(&self.gui.atlas, l))
+                    .fold(0.0_f32, f32::max);
+                let base_y = docked_slot_y.unwrap_or(ry + 56.0);
+                let (tx, ty) = if tw <= room_right {
+                    (right_edge + GAP, base_y + 4.0)
+                } else if tw <= room_left {
+                    (left_edge - GAP - tw, base_y + 4.0)
                 } else {
-                    // Ultra-narrow screen fallback: dock below the panel so it never covers inventory slots.
-                    let joined = lines.join("\n");
-                    let tw = lines
-                        .iter()
-                        .map(|l| HudBatch::text_width(&self.gui.atlas, l))
-                        .fold(0.0_f32, f32::max);
-                    let below_x = (rx + (Creative::WIDTH - tw) * 0.5).max(4.0);
-                    let below_y = (ry + Creative::HEIGHT + 6.0).min((batch.height - 20.0).max(4.0));
-                    self.tooltip(batch, &joined, below_x, below_y);
-                }
+                    ((rx + (Creative::WIDTH - tw) * 0.5).max(4.0), ry + Creative::HEIGHT + GAP)
+                };
+                // tooltip() offsets (+12, -12) from the passed point; compensate so box docks cleanly at (tx, ty).
+                self.tooltip(batch, &joined, tx - 12.0, ty + 12.0);
             }
         }
     }

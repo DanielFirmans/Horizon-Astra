@@ -1190,7 +1190,11 @@ impl Default for Graphics {
                 EntityCullingMode::Off
             },
             entity_culling_precheck: 64,
-            particle_culling: ParticleCullingMode::Off,
+            particle_culling: if cfg!(target_os = "android") {
+                ParticleCullingMode::Asynchronous
+            } else {
+                ParticleCullingMode::Off
+            },
             leaf_culling: LeafCullingMode::Off,
             opaque_ice: false,
             greedy_meshing: false,
