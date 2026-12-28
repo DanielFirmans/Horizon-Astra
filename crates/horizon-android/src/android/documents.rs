@@ -18,6 +18,34 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+/// Moves `staged` to `dest`, falling back to an atomic `.tmp` + `sync_all` + `rename`
+/// copy when moving across mount points so partial/corrupt files are never exposed.
+fn move_file_atomic(staged: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    if std::fs::rename(staged, dest).is_ok() {
+        return Ok(());
+    }
+    let tmp = dest.with_file_name(format!(
+        ".{}.tmp-{}",
+        dest.file_name().and_then(|n| n.to_str()).unwrap_or("import"),
+        std::process::id()
+    ));
+    let copy_res = (|| -> std::io::Result<()> {
+        let mut src = std::fs::File::open(staged)?;
+        let mut out = std::fs::File::create(&tmp)?;
+        std::io::copy(&mut src, &mut out)?;
+        out.sync_all()?;
+        drop(out);
+        std::fs::rename(&tmp, dest)?;
+        Ok(())
+    })();
+    if copy_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    } else {
+        let _ = std::fs::remove_file(staged);
+    }
+    copy_res
+}
+
 struct Request {
     kind: Kind,
     appearance: Option<crate::skins::library::Kind>,
@@ -845,10 +873,7 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
                 let mods_dir = profile_root.join("horizon-mods");
                 std::fs::create_dir_all(&mods_dir)?;
                 let dest = mods_dir.join(&canon_name);
-                if std::fs::rename(&staged, &dest).is_err() {
-                    std::fs::copy(&staged, &dest)?;
-                    let _ = std::fs::remove_file(&staged);
-                }
+                move_file_atomic(&staged, &dest)?;
                 let mut on = crate::mod_list::ModList::load(profile_root);
                 on.disabled.remove(&mod_id);
                 on.enabled.insert(mod_id.clone());
@@ -908,10 +933,7 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            if std::fs::rename(&staged, &dest).is_err() {
-                std::fs::copy(&staged, &dest)?;
-                let _ = std::fs::remove_file(&staged);
-            }
+            move_file_atomic(&staged, &dest)?;
             notice(
                 format!("Imported '{final_name}' into current folder."),
                 true,
@@ -1027,10 +1049,7 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
                 false,
             );
         } else {
-            if std::fs::rename(&staged, &target).is_err() {
-                std::fs::copy(&staged, &target)?;
-                let _ = std::fs::remove_file(&staged);
-            }
+            move_file_atomic(&staged, &target)?;
             let mut transpiled_msg: Option<String> = None;
             if let Some((mod_id, ext)) = imported_mod_id {
                 let mut on = crate::mod_list::ModList::load(&request.home);

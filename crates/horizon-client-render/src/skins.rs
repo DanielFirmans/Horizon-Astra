@@ -1184,6 +1184,63 @@ fn decode_checked(bytes: &[u8], exact_skin: bool) -> Result<(u32, u32, Vec<u8>),
     crate::hud::decode_bytes(bytes).map_err(|e| e.to_string())
 }
 
+static LIVE_OFFLINE_SKIN: std::sync::RwLock<Option<Option<(Vec<u8>, bool)>>> =
+    std::sync::RwLock::new(None);
+static LIVE_OFFLINE_CAPE: std::sync::RwLock<Option<Option<Vec<u8>>>> =
+    std::sync::RwLock::new(None);
+static OFFLINE_SKIN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Sets or clears a live runtime offline skin override (used by Android Skin Customization).
+/// Passing `Some(None)` clears back to default even if `HORIZON_OFFLINE_SKIN` was set.
+pub fn set_offline_skin_override(skin: Option<Option<(Vec<u8>, bool)>>) {
+    *LIVE_OFFLINE_SKIN
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = skin;
+    OFFLINE_SKIN_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
+/// Sets or clears a live runtime offline cape override (used by Android Skin Customization).
+pub fn set_offline_cape_override(cape: Option<Option<Vec<u8>>>) {
+    *LIVE_OFFLINE_CAPE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = cape;
+    OFFLINE_SKIN_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
+/// Generation counter incremented whenever a live offline skin/cape override changes.
+pub fn offline_skin_generation() -> u64 {
+    OFFLINE_SKIN_GEN.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Public PNG decode helper reusing Horizon's bounded skin/cape dimension checks.
+pub fn decode_png_checked(bytes: &[u8], exact_skin: bool) -> Result<(u32, u32, Vec<u8>), String> {
+    decode_checked(bytes, exact_skin)
+}
+
+/// Current offline cape: live override if set, else `HORIZON_OFFLINE_CAPE`.
+pub fn current_offline_cape() -> Option<Vec<u8>> {
+    if let Some(ov) = LIVE_OFFLINE_CAPE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
+        return ov.clone();
+    }
+    offline_cape().map(|s| s.to_vec())
+}
+
+/// Current offline skin: live override if set, else `HORIZON_OFFLINE_SKIN`.
+pub fn current_offline_skin() -> Option<(Vec<u8>, bool)> {
+    if let Some(ov) = LIVE_OFFLINE_SKIN
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
+        return ov.clone();
+    }
+    offline_skin().cloned()
+}
+
 /// The cape the launcher gives an offline name (`HORIZON_OFFLINE_CAPE`, a
 /// PNG's path; launcher/src/skins.rs), read once as `process_cape` lays it out.
 pub fn offline_cape() -> Option<&'static [u8]> {

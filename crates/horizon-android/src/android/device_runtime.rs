@@ -122,7 +122,7 @@ pub fn frame(enabled: bool, hz: u16, active: bool) -> Frame {
             if let Some(w) = app.borrow().as_ref().and_then(|a| a.native_window()) {
                 let ptr = w.ptr().as_ptr() as usize;
                 let requested = if active {
-                    if hz == 0 { 120 } else { hz }
+                    if hz == 0 { 60 } else { hz }
                 } else {
                     0
                 };
@@ -145,7 +145,8 @@ pub fn frame(enabled: bool, hz: u16, active: bool) -> Frame {
             return;
         }
         // Use an explicit frame budget; never infer it from a slow frame itself.
-        let target = 1_000_000_000i64 / i64::from(if hz == 0 { 120 } else { hz });
+        // Auto (hz == 0) defaults to 60 Hz so capped/60 FPS play does not boost to 120 Hz and throttle.
+        let target = 1_000_000_000i64 / i64::from(if hz == 0 { 60 } else { hz });
         unsafe {
             if r.session.is_null() && !r.hint_failed {
                 if let (Some(get), Some(create)) =

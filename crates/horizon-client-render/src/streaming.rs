@@ -501,7 +501,7 @@ fn free_meshes(pool: &Mutex<MeshPool>, meshes: Vec<((i32, i32, i32), SectionMesh
     let mut iter = meshes.into_iter();
     let mut rejected = Vec::new();
     {
-        let mut guard = pool.lock().unwrap();
+        let mut guard = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         while guard.meshes.len() < MeshPool::COUNT && guard.bytes < MeshPool::BYTES {
             let Some((_, mesh)) = iter.next() else {
                 break;

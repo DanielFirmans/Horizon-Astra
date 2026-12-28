@@ -6,6 +6,25 @@ use jni::{
 use serde_json::{Value, json};
 use std::{io::Write, path::Path};
 
+fn write_atomic_best_effort(path: &Path, bytes: &[u8]) {
+    let tmp = path.with_file_name(format!(
+        ".{}.tmp-{}",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("report"),
+        std::process::id()
+    ));
+    let ok = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if ok.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
 fn clear<T>(env: &mut JNIEnv<'_>, value: jni::errors::Result<T>) -> Option<T> {
     match value {
         Ok(v) => Some(v),
@@ -188,18 +207,23 @@ pub fn collect(home: &Path) {
         Ok((env.get_java_vm()?, env.new_global_ref(activity)?))
     });
     let Some((vm, activity)) = context else {
-        let _ = std::fs::write(
-            dir.join("android-exits.json"),
+        write_atomic_best_effort(
+            &dir.join("android-exits.json"),
             b"{\"schema\":2,\"collection_status\":\"jni_context_unavailable\"}",
         );
         return;
     };
-    let _ = std::fs::write(dir.join("android-exits.json"), json!({"schema":2,"collection_status":"pending","collected_at_ms":crate::diagnostics::timestamp()}).to_string());
+    write_atomic_best_effort(
+        &dir.join("android-exits.json"),
+        json!({"schema":2,"collection_status":"pending","collected_at_ms":crate::diagnostics::timestamp()}).to_string().as_bytes(),
+    );
     let output = dir.clone();
     let spawn = std::thread::Builder::new().name("Android exit history".into()).spawn(move || {
         let result = vm.attach_current_thread().and_then(|mut env| env.with_local_frame(32,|env|query(env,activity.as_obj(),&dir)));
         let report = result.unwrap_or_else(|e|json!({"schema":2,"collection_status":"failed","error":e.to_string(),"exits":[]}));
-        if let Ok(bytes)=serde_json::to_vec_pretty(&report) { let _=std::fs::write(dir.join("android-exits.json"),bytes); }
+        if let Ok(bytes) = serde_json::to_vec_pretty(&report) {
+            write_atomic_best_effort(&dir.join("android-exits.json"), &bytes);
+        }
         if let Ok(entries)=std::fs::read_dir(&dir) {
             let mut files:Vec<_>=entries.flatten().filter(|e|e.file_name().to_string_lossy().starts_with("exit-")&&e.path().extension().is_some_and(|s|s=="trace")).collect();
             files.sort_by_key(|e|e.file_name());let excess=files.len().saturating_sub(8);
@@ -207,10 +231,11 @@ pub fn collect(home: &Path) {
         }
     });
     if let Err(error) = spawn {
-        let _ = std::fs::write(
-            output.join("android-exits.json"),
+        write_atomic_best_effort(
+            &output.join("android-exits.json"),
             json!({"schema":2,"collection_status":"worker_failed","error":error.to_string()})
-                .to_string(),
+                .to_string()
+                .as_bytes(),
         );
     }
 }

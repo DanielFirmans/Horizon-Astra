@@ -326,16 +326,24 @@ impl Game<'_> {
         // An offline name's skin from the launcher, where neither the server
         // nor an account gives the local player one. Under the debug default
         // skin override the whole default skin shows instead (see `lookup`).
+        let offline_gen = horizon_client::skins::offline_skin_generation();
+        thread_local! {
+            static LAST_OFFLINE_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        }
+        let offline_stale = LAST_OFFLINE_GEN.with(|c| c.replace(offline_gen) != offline_gen);
         if !replay
             && !horizon_client::skins::debug_default_skin_override()
             && !resolved.iter().any(|(u, _)| *u == local)
-            && let Some((rgba, is_slim)) = horizon_client::skins::offline_skin()
+            && let Some((rgba, is_slim)) = horizon_client::skins::current_offline_skin()
         {
             use horizon_client::skins::OFFLINE_SKIN_LOCATION as OFFLINE;
-            if !self.skin_slots.contains(OFFLINE) || !self.gui.atlas.sprites.contains_key(OFFLINE) {
-                self.store_skin(OFFLINE.into(), rgba.clone());
+            if offline_stale
+                || !self.skin_slots.contains(OFFLINE)
+                || !self.gui.atlas.sprites.contains_key(OFFLINE)
+            {
+                self.store_skin(OFFLINE.into(), rgba);
             }
-            if *is_slim {
+            if is_slim {
                 slim.insert(local);
             }
             resolved.push((local, OFFLINE.into()));
@@ -345,11 +353,14 @@ impl Game<'_> {
         if !replay
             && !horizon_client::skins::debug_default_skin_override()
             && !capes.contains_key(&local)
-            && let Some(rgba) = horizon_client::skins::offline_cape()
+            && let Some(rgba) = horizon_client::skins::current_offline_cape()
         {
             const OFFLINE: &str = "capes/offline";
-            if !self.skin_slots.contains(OFFLINE) || !self.gui.atlas.sprites.contains_key(OFFLINE) {
-                self.store_skin(OFFLINE.into(), rgba.to_vec());
+            if offline_stale
+                || !self.skin_slots.contains(OFFLINE)
+                || !self.gui.atlas.sprites.contains_key(OFFLINE)
+            {
+                self.store_skin(OFFLINE.into(), rgba);
             }
             capes.insert(local, OFFLINE.into());
         }

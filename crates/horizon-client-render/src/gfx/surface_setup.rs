@@ -259,8 +259,10 @@ pub(super) async fn open_adapter(
         wgpu::Features::empty()
     } else if mobile {
         oit::features(adapter)
+            | cull::Cull::features(adapter)
             | (adapter.features()
                 & (wgpu::Features::INDIRECT_FIRST_INSTANCE
+                    | wgpu::Features::MULTI_DRAW_INDIRECT_COUNT
                     | wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
                     | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
                     | wgpu::Features::RG11B10UFLOAT_RENDERABLE

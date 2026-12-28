@@ -261,6 +261,10 @@ pub fn for_vanilla(info: &wgpu::AdapterInfo) -> bool {
         || info.backend == wgpu::Backend::Metal
         || is_broken_intel_vulkan(info)
         || is_adreno_dx12(info)
+        || (cfg!(target_os = "android")
+            && info.backend == wgpu::Backend::Vulkan
+            && info.name.contains("Adreno")
+            && crate::android_runtime::adreno_flat_draws())
 }
 
 /// Whether flat frames skip the compute-written index list and draw each section's range

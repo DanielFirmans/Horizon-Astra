@@ -224,6 +224,7 @@ pub struct TouchControls {
     pub swimming: bool,
     pub mounted: bool,
     pub sneaking: bool,
+    pub sprinting: bool,
     /// Snapshotted by a world gesture; drift cannot turn eating into mining.
     pub hold_uses_item: bool,
     pub holding_use: bool,
@@ -273,6 +274,7 @@ impl Default for TouchControls {
             swimming: false,
             mounted: false,
             sneaking: false,
+            sprinting: false,
             hold_uses_item: false,
             holding_use: false,
             holding: false,
@@ -1063,6 +1065,11 @@ impl TouchControls {
                 && self.placement(c).swipeable
             {
                 self.builtin_swipe_ctrl.insert(id, c);
+            } else {
+                self.builtin_swipe_ctrl.remove(&id);
+            }
+            if !control.is_some_and(|c| self.placement(c).passthrough) {
+                self.passthrough_fingers.remove(&id);
             }
             self.fingers.insert(id, (role, point));
             if let Role::Button(button) = role {
@@ -1134,6 +1141,12 @@ impl TouchControls {
                             }
                             Control::Sprint if self.settings.sprint_toggle || cp.toggleable => {
                                 self.sprint_latched = !self.sprint_latched;
+                            }
+                            Control::Sneak
+                                if !self.vertical_movement && !self.swimming && !self.mounted =>
+                            {
+                                self.last_sneak_tap = None;
+                                self.latched_controls ^= 1 << (Control::Sneak as u16);
                             }
                             other if cp.toggleable => {
                                 self.latched_controls ^= 1 << (other as u16);
@@ -1302,7 +1315,8 @@ impl TouchControls {
     pub fn state(&self) -> PadState {
         let mut state = PadState::default();
         if self.sprint_latched
-            && self.settings.sprint_button
+            && (self.settings.sprint_button
+                || self.settings.button_visibility[Control::Sprint as usize] == 1)
             && (self.settings.sprint_toggle || self.placement(Control::Sprint).toggleable)
         {
             state.set(Button::LeftStick, true);
@@ -3011,10 +3025,18 @@ mod tests {
         assert_eq!(t.state().left, [1.0, 0.0]);
         t.clear();
         t.update(10, [0.13, 0.76], true, false);
-        assert!(!t.poll_state().held(Button::RightStick));
+        assert!(t.poll_state().held(Button::RightStick));
         t.update(10, [0.13, 0.76], false, true);
         t.update(12, [0.13, 0.76], true, false);
+        assert!(!t.poll_state().held(Button::RightStick));
+        t.update(12, [0.13, 0.76], false, true);
+        // While flying, descend stays HOLD (never latched toggle).
+        t.vertical_movement = true;
+        t.update(13, [0.13, 0.76], true, false);
         assert!(t.poll_state().held(Button::RightStick));
+        t.update(13, [0.13, 0.76], false, true);
+        assert!(!t.poll_state().held(Button::RightStick));
+        t.vertical_movement = false;
         t.clear();
         t.settings.swap_jump_sneak = true;
         t.update(11, [0.13, 0.76], true, false);
@@ -3123,10 +3145,23 @@ mod tests {
         assert!(!touch.poll_state().held(Button::LeftStick));
         touch.update(1, center, false, true);
         touch.settings.sprint_button = true;
+        touch.settings.sprint_toggle = false;
         touch.update(2, center, true, false);
         assert!(touch.poll_state().held(Button::LeftStick));
         touch.update(2, center, false, true);
         touch.poll_state(); // consume the queued tap
         assert!(!touch.poll_state().held(Button::LeftStick));
+        // Explicit Shown (1) in HUD editor keeps Sprint toggle working even if legacy sprint_button is false.
+        touch.settings.sprint_button = false;
+        touch.settings.sprint_toggle = true;
+        touch.settings.button_visibility[Control::Sprint as usize] = 1;
+        touch.update(3, center, true, false);
+        assert!(touch.poll_state().held(Button::LeftStick));
+        touch.update(3, center, false, true);
+        assert!(touch.poll_state().held(Button::LeftStick));
+        // Second tap toggles it off.
+        touch.update(4, center, true, false);
+        assert!(!touch.poll_state().held(Button::LeftStick));
+        touch.update(4, center, false, true);
     }
 }

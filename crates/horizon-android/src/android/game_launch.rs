@@ -12,6 +12,9 @@ pub(crate) struct LaunchRequest {
     pub extra_arguments: Vec<String>,
     pub open_gl: bool,
     pub gpu_batching: bool,
+    pub adreno_split_solid: bool,
+    pub vulkan_early_depth: bool,
+    pub adreno_flat_draws: bool,
 }
 impl LaunchRequest {
     pub fn arguments(&self) -> Vec<String> {
@@ -122,6 +125,11 @@ pub(crate) fn start(
         horizon_client::android_runtime::set_prefer_vulkan(true);
     }
     horizon_client::android_runtime::configure_gpu(request.gpu_batching);
+    horizon_client::android_runtime::configure_gpu_experiments(
+        request.adreno_split_solid,
+        request.vulkan_early_depth,
+        request.adreno_flat_draws,
+    );
     load_android_wasm_mods(&request);
     
     let result = horizon_client::game::android_game(request.arguments());
@@ -144,6 +152,9 @@ mod tests {
             extra_arguments: vec![],
             open_gl: false,
             gpu_batching: false,
+            adreno_split_solid: true,
+            vulkan_early_depth: false,
+            adreno_flat_draws: false,
         }
     }
     #[test]

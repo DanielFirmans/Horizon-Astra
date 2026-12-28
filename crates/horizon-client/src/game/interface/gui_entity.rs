@@ -274,14 +274,22 @@ impl Game<'_> {
             let textures = self.player_preview_account.borrow_mut().textures(auth)?;
             return self.profile_texture_sprite(id, &textures);
         }
-        if let Some((rgba, slim)) = skins::offline_skin() {
+        if let Some((rgba, slim)) = skins::current_offline_skin() {
             let name = skins::OFFLINE_SKIN_LOCATION;
-            let mut downloader = self.skin_downloads.borrow_mut();
-            if let Some(&rect) = self.gui.atlas.sprites.get(name) {
-                downloader.drawn(name);
-                return Ok((name.into(), rect, *slim));
+            let skin_gen = skins::offline_skin_generation();
+            thread_local! {
+                static OFFLINE_PREVIEW_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
             }
-            downloader.queue_offline_skin(rgba);
+            let last_gen = OFFLINE_PREVIEW_GEN.with(std::cell::Cell::get);
+            let mut downloader = self.skin_downloads.borrow_mut();
+            if skin_gen == last_gen
+                && let Some(&rect) = self.gui.atlas.sprites.get(name)
+            {
+                downloader.drawn(name);
+                return Ok((name.into(), rect, slim));
+            }
+            OFFLINE_PREVIEW_GEN.with(|c| c.set(skin_gen));
+            downloader.queue_offline_skin(&rgba);
             return Err(GuiPlayerProfileError::Pending);
         }
         let uuid = horizon_protocol::crypto::offline_uuid(&self.options.player_name());

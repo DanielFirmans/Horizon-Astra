@@ -463,8 +463,9 @@ public final class HorizonActivity extends android.app.NativeActivity {
                             best = m;
                             break;
                         }
-                        if (best == null || m.getRefreshRate() > best.getRefreshRate()) {
+                        if (preferredHz == 0 && Math.abs(m.getRefreshRate() - 60.0f) < 1.5f) {
                             best = m;
+                            break;
                         }
                     }
                     android.view.WindowManager.LayoutParams lp = window.getAttributes();

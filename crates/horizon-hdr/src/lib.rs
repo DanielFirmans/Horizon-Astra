@@ -187,6 +187,46 @@ pub fn empty_pipeline_cache(
     })
 }
 
+const PIPELINE_CACHE_MAGIC: &[u8; 8] = b"HZPLCH01";
+
+/// Loads a previously saved [`wgpu::PipelineCache`] whose header matches `adapter_key`,
+/// falling back to a fresh empty cache if missing, mismatched, or rejected by the driver.
+pub fn load_pipeline_cache(
+    device: &wgpu::Device,
+    label: Option<&str>,
+    adapter_key: u64,
+    saved: Option<&[u8]>,
+) -> Option<wgpu::PipelineCache> {
+    if !device.features().contains(wgpu::Features::PIPELINE_CACHE) {
+        return None;
+    }
+    let payload = saved.and_then(|bytes| {
+        if bytes.len() <= 16 || &bytes[..8] != PIPELINE_CACHE_MAGIC {
+            return None;
+        }
+        let stored_key = u64::from_le_bytes(bytes[8..16].try_into().ok()?);
+        (stored_key == adapter_key).then_some(&bytes[16..])
+    });
+    // Safety: `payload` is only accepted when magic and 64-bit adapter/driver key match,
+    // and `fallback: true` lets wgpu/Vulkan safely discard invalid cache blobs.
+    Some(unsafe {
+        device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+            label,
+            data: payload,
+            fallback: true,
+        })
+    })
+}
+
+/// Wraps serialized pipeline cache bytes with `HZPLCH01` magic and `adapter_key`.
+pub fn encode_pipeline_cache(adapter_key: u64, data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16 + data.len());
+    out.extend_from_slice(PIPELINE_CACHE_MAGIC);
+    out.extend_from_slice(&adapter_key.to_le_bytes());
+    out.extend_from_slice(data);
+    out
+}
+
 #[cfg(all(test, not(target_vendor = "apple")))]
 mod tests {
     #[test]

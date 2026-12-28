@@ -416,13 +416,13 @@ pub fn install_with_progress(home: &Path, progress: impl Fn(InstallProgress) + S
         for _ in 0..8 {
             scope.spawn(|| {
                 loop {
-                    if error.lock().unwrap().is_some() {
+                    if error.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
                         break;
                     }
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(file) = files.get(i) else { break };
                     if let Err(e) = file.get() {
-                        *error.lock().unwrap() = Some(e.to_string());
+                        *error.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.to_string());
                         break;
                     }
                     report(
@@ -434,7 +434,7 @@ pub fn install_with_progress(home: &Path, progress: impl Fn(InstallProgress) + S
             });
         }
     });
-    if let Some(error) = error.into_inner().unwrap() {
+    if let Some(error) = error.into_inner().unwrap_or_else(|e| e.into_inner()) {
         return Err(error.into());
     }
     let versions = home.join(".local/horizon-client");

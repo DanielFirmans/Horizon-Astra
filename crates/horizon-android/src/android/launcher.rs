@@ -713,6 +713,9 @@ impl Launcher {
                 extra_arguments,
                 open_gl: self.catalog.config.renderer == crate::catalog::RendererMode::OpenGl,
                 gpu_batching: self.catalog.config.renderer == crate::catalog::RendererMode::Vulkan,
+                adreno_split_solid: self.catalog.config.adreno_split_solid,
+                vulkan_early_depth: self.catalog.config.vulkan_early_depth,
+                adreno_flat_draws: self.catalog.config.adreno_flat_draws,
             };
             crate::document_store::set_game_active(true);
             self.release_launcher_memory();
@@ -732,7 +735,9 @@ impl Launcher {
             horizon_client::android_ui_theme::reset_atlas();
             horizon_threads::release_free_memory();
             self.game = Some(game);
-            self.game.as_mut().unwrap().resumed(events);
+            if let Some(game) = self.game.as_mut() {
+                game.resumed(events);
+            }
         } else {
             if !self.home.join("engine-data.zip").is_file() {
                 return Err(

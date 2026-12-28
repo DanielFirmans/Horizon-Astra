@@ -225,6 +225,24 @@ pub fn compatibility() -> bool {
     cfg!(target_os = "android") && !GPU_BATCHING.load(Ordering::Relaxed)
 }
 
+static ADRENO_SPLIT_SOLID: AtomicBool = AtomicBool::new(true);
+static VULKAN_EARLY_DEPTH: AtomicBool = AtomicBool::new(false);
+static ADRENO_FLAT_DRAWS: AtomicBool = AtomicBool::new(false);
+pub fn configure_gpu_experiments(split_solid: bool, early_depth: bool, flat_draws: bool) {
+    ADRENO_SPLIT_SOLID.store(split_solid, Ordering::Relaxed);
+    VULKAN_EARLY_DEPTH.store(early_depth, Ordering::Relaxed);
+    ADRENO_FLAT_DRAWS.store(flat_draws, Ordering::Relaxed);
+}
+pub fn adreno_split_solid() -> bool {
+    ADRENO_SPLIT_SOLID.load(Ordering::Relaxed)
+}
+pub fn vulkan_early_depth() -> bool {
+    VULKAN_EARLY_DEPTH.load(Ordering::Relaxed)
+}
+pub fn adreno_flat_draws() -> bool {
+    ADRENO_FLAT_DRAWS.load(Ordering::Relaxed)
+}
+
 /// Hooks supplied by the Android host to bridge the system clipboard.
 #[derive(Clone, Copy)]
 pub struct ClipboardHooks {

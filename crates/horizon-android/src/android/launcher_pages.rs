@@ -384,6 +384,9 @@ pub(super) enum Action {
     ToggleMaxFpsMode,
     ToggleZeroLatencyTouch,
     ToggleFastChunkUpload,
+    ToggleAdrenoSplitSolid,
+    ToggleVulkanEarlyDepth,
+    ToggleAdrenoFlatDraws,
     // Controls & Control Editor actions
     OpenControlEditor,
     CloseControlEditor,
@@ -6614,7 +6617,7 @@ impl Launcher {
                     "Balanced Default"
                 };
 
-                let rows: [(&str, &str, SettingControl<'_>); 9] = [
+                let rows: [(&str, &str, SettingControl<'_>); 12] = [
                     (
                         "PERFORMANCE PROFILES & GPU PIPELINE",
                         "Hardware-tuned presets for Mali-G52 / Adreno GPUs and high-refresh displays",
@@ -6652,6 +6655,21 @@ impl Launcher {
                         "Fast Chunk Mesh Upload Boost",
                         "Increases per-frame GPU upload budget to 4 MiB to eliminate movement stutter",
                         SettingControl::Toggle(c.fast_chunk_upload, Action::ToggleFastChunkUpload),
+                    ),
+                    (
+                        "Adreno Split Solid Pass (A/B)",
+                        "Two solid terrain passes for tiled GPUs (ON default; test OFF for 1-pass FPS)",
+                        SettingControl::Toggle(c.adreno_split_solid, Action::ToggleAdrenoSplitSolid),
+                    ),
+                    (
+                        "Vulkan Early Depth Test (Exp.)",
+                        "Requests hardware early-Z occlusion on Adreno Vulkan (OFF = safe InShader)",
+                        SettingControl::Toggle(c.vulkan_early_depth, Action::ToggleVulkanEarlyDepth),
+                    ),
+                    (
+                        "Adreno Flat Terrain Draws (Exp.)",
+                        "Tests flat multi-draw terrain on Adreno Vulkan (OFF default; may save 3-13% GPU)",
+                        SettingControl::Toggle(c.adreno_flat_draws, Action::ToggleAdrenoFlatDraws),
                     ),
                     (
                         "Android ADPF Performance Hints",
@@ -7281,6 +7299,36 @@ impl Launcher {
                     "Fast Chunk Mesh Upload Boost active."
                 } else {
                     "Standard chunk mesh upload active."
+                }
+                .into();
+            }
+            Some(Action::ToggleAdrenoSplitSolid) => {
+                self.catalog.config.adreno_split_solid = !self.catalog.config.adreno_split_solid;
+                self.catalog.config.save(&self.home)?;
+                self.catalog.status = if self.catalog.config.adreno_split_solid {
+                    "Adreno Split Solid Pass ON (2 passes; restart game)."
+                } else {
+                    "Adreno Split Solid Pass OFF (1 pass A/B test; restart game)."
+                }
+                .into();
+            }
+            Some(Action::ToggleVulkanEarlyDepth) => {
+                self.catalog.config.vulkan_early_depth = !self.catalog.config.vulkan_early_depth;
+                self.catalog.config.save(&self.home)?;
+                self.catalog.status = if self.catalog.config.vulkan_early_depth {
+                    "Vulkan Early Depth Test ON (experimental; restart game)."
+                } else {
+                    "Vulkan Early Depth Test OFF (safe InShader; restart game)."
+                }
+                .into();
+            }
+            Some(Action::ToggleAdrenoFlatDraws) => {
+                self.catalog.config.adreno_flat_draws = !self.catalog.config.adreno_flat_draws;
+                self.catalog.config.save(&self.home)?;
+                self.catalog.status = if self.catalog.config.adreno_flat_draws {
+                    "Adreno Flat Terrain Draws ON (experimental; restart game)."
+                } else {
+                    "Adreno Flat Terrain Draws OFF (standard draws; restart game)."
                 }
                 .into();
             }

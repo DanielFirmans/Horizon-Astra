@@ -83,12 +83,18 @@ pub struct Config {
     pub super_perf_mode: bool,
     #[serde(default)]
     pub battery_perf_mode: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub max_fps_mode: bool,
     #[serde(default = "default_true")]
     pub zero_latency_touch: bool,
     #[serde(default = "default_true")]
     pub fast_chunk_upload: bool,
+    #[serde(default = "default_true")]
+    pub adreno_split_solid: bool,
+    #[serde(default)]
+    pub vulkan_early_depth: bool,
+    #[serde(default)]
+    pub adreno_flat_draws: bool,
     #[serde(default)]
     pub disable_launcher_animations: bool,
     #[serde(default)]
@@ -137,9 +143,12 @@ impl Default for Config {
             ui_font: horizon_client::android_ui_theme::UiFont::Minecraft,
             super_perf_mode: false,
             battery_perf_mode: false,
-            max_fps_mode: true,
+            max_fps_mode: false,
             zero_latency_touch: true,
             fast_chunk_upload: true,
+            adreno_split_solid: true,
+            vulkan_early_depth: false,
+            adreno_flat_draws: false,
             disable_launcher_animations: false,
             disable_game_animations: false,
             last_name_changed: String::new(),
@@ -342,13 +351,15 @@ impl Config {
             settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
             settings.inactivity_fps_limit = "minimized".into();
         }
-        if self.fast_chunk_upload {
+        if self.fast_chunk_upload && settings.horizon.upload_budget_kib == 0 {
+            settings.horizon.upload_budget_kib = 4096;
+        } else if !self.fast_chunk_upload && self.super_perf_mode {
             settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(4096);
-        } else if !self.super_perf_mode {
-            settings.horizon.upload_budget_kib = 2048;
         }
-        settings.horizon.cave_culling = true;
-        settings.horizon.entity_culling = horizon_client::graphics::EntityCullingMode::Asynchronous;
+        if self.super_perf_mode || self.battery_perf_mode {
+            settings.horizon.cave_culling = true;
+            settings.horizon.entity_culling = horizon_client::graphics::EntityCullingMode::Asynchronous;
+        }
         settings.horizon.resolution_scale = self.render_scale.percent().clamp(25, 100);
         match self.renderer {
             RendererMode::OpenGl => {

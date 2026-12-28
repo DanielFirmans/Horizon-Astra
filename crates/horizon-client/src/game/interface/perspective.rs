@@ -1132,7 +1132,12 @@ impl Game<'_> {
         size: f32,
         offset_y: f32,
     ) {
-        self.draw_player_preview_inner(batch, x0, y0, x1, y1, size, offset_y, None);
+        #[cfg(target_os = "android")]
+        let yaw_override = (self.android_touch_held.slot_touch_spin.abs() > 0.01)
+            .then_some(self.android_touch_held.slot_touch_spin);
+        #[cfg(not(target_os = "android"))]
+        let yaw_override = None;
+        self.draw_player_preview_inner(batch, x0, y0, x1, y1, size, offset_y, yaw_override);
     }
     /// Upright 3D player preview rotated to `yaw_deg` (0 = front-facing), ignoring cursor tilt
     /// so Title Screen and Skin Customization support smooth 360° drag and Auto-rotate.
