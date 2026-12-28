@@ -42,6 +42,6 @@ pub fn tool_modified_state_game_thread() {
     mark_game_thread();
 }
 
-std::thread_local! {
+horizon_core::horizon_tls! {
     static DESTROYS: std::cell::RefCell<Vec<(bool, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }

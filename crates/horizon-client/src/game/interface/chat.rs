@@ -2785,6 +2785,10 @@ impl Game<'_> {
         let message = match result {
             Ok(_) => {
                 log::info!("Saved screenshot to {}", path.display());
+                #[cfg(target_os = "android")]
+                if let Err(err) = horizon_client_render::android_runtime::gallery_save(&path) {
+                    log::warn!("Could not publish screenshot to gallery: {err}");
+                }
                 message.unwrap_or_else(|| screenshot_saved_line(&path, None))
             }
             Err(e) => Text::translate("screenshot.failure", &[Text::literal(e.clone())]),

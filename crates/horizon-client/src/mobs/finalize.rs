@@ -3146,7 +3146,7 @@ pub fn variant_look(m: &Mob) -> Option<super::pack_variants::VariantLook> {
     // Drawing asks for every visible mob each frame, and the registries
     // change only when a server sends them: the answers per species and
     // index, kept until `pack_variants::generation` moves.
-    thread_local! {
+    horizon_core::horizon_tls! {
         static CACHE: std::cell::RefCell<Cache> = const { std::cell::RefCell::new((u64::MAX, Vec::new())) };
     }
     const KEPT: usize = 64;

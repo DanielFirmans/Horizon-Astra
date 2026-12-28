@@ -21,9 +21,18 @@ impl Game<'_> {
         progress: f32,
     ) -> (LoadingOverlayStyle, crate::game::LoadingOverlayLogo) {
         let mut style = level_loading::stock_style();
-        #[cfg(feature = "horizon-extras")]
+        #[cfg(all(feature = "horizon-extras", not(target_os = "android")))]
         let logo = crate::game::loading_mark::brand(&mut style, dark, w, h);
-        #[cfg(not(feature = "horizon-extras"))]
+        #[cfg(target_os = "android")]
+        let logo = {
+            let _ = (w, h);
+            style.background = if dark { 0xFF00_0000 } else { 0xFFEF_323D };
+            style.bar_background = None;
+            style.bar_fill = 0xFFFF_FFFF;
+            style.bar_border = 0xFFFF_FFFF;
+            [([0, 0, 0, 0], 0); 5]
+        };
+        #[cfg(all(not(feature = "horizon-extras"), not(target_os = "android")))]
         let logo = {
             let _ = (dark, w, h);
             []

@@ -177,7 +177,7 @@ static SERVED: Held = Mutex::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 
 #[cfg(feature = "test-publication-scope")]
-thread_local! {
+horizon_core::horizon_tls! {
     static SCOPED_SERVED: std::cell::RefCell<Option<Option<Arc<Publication>>>> = const { std::cell::RefCell::new(None) };
 }
 

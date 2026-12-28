@@ -10,7 +10,7 @@ pub(super) struct Callback {
     pub(super) owner: &'static str,
 }
 pub(super) type Table = Dispatcher<Callback>;
-thread_local! {
+horizon_core::horizon_tls! {
     static TABLE: RefCell<Arc<Table>> = RefCell::new(Arc::new(Table::default()));
 }
 /// Share the reentry boundary between authoritative and predicted decisions.
@@ -204,7 +204,7 @@ impl Game<'_> {
     }
 }
 
-thread_local! { static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+horizon_core::horizon_tls! { static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 pub(super) struct Active;
 impl Drop for Active {
     fn drop(&mut self) {

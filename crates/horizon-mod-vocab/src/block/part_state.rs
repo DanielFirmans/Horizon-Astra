@@ -385,7 +385,7 @@ pub fn read_state<H: PartStateHolder, T: Clone + Send + Sync + 'static>(
         })
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The edits running on this thread, innermost last.
     static EDITING: RefCell<Vec<(AttachmentHolder, &'static str, &'static str)>> =
         const { RefCell::new(Vec::new()) };

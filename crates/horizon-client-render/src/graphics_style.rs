@@ -22,7 +22,7 @@ mod vanilla;
 pub fn vanilla_surfaces() -> bool {
     menu_style::surfaces() == menu_style::Surfaces::Vanilla
 }
-thread_local! {
+horizon_core::horizon_tls! {
     /// Whether a world is behind the screen, as its backdrop was last drawn ([`veil_over`]): vanilla's
     /// list background is see-through over a world and solid over the menu's.
     static IN_WORLD: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };

@@ -101,7 +101,7 @@ pub(super) enum Stage {
     VerifyUnavailable,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static STAGE: Cell<Stage> = const { Cell::new(Stage::Silent) };
 }
 

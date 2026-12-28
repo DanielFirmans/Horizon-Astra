@@ -102,6 +102,8 @@ fn pack_files(world_tables: &Option<Arc<WorldTables>>) -> horizon_world::loot::P
 }
 include!(concat!(env!("OUT_DIR"), "/game_modules.rs"));
 pub(crate) use inventory_add::{inventory_add, place_whole_in_empty};
+pub use android_touch_bridge::{android_game, loading_renderer as android_loading_renderer};
+pub use loading_window::loading_frame;
 mod host;
 mod native_hooks;
 use editor_overlay::EditorOverlay;
@@ -110,7 +112,7 @@ use hand::interact_location;
 pub(crate) use hit::Hit;
 use horizon_client::random_source;
 use loading_window::{
-    build_renderer, loading_frame, loading_renderer, prepare_renderer_textures, start_game,
+    build_renderer, loading_renderer, prepare_renderer_textures, start_game,
 };
 use resource_loader::{
     EntityModels, GameCpuResources, Loaded, LoaderMsg, PendingWorldEntry, WorldRestLoader,
@@ -1846,6 +1848,12 @@ struct Game<'a> {
     settings: Settings,
     /// This player's touch layout (`horizon-touch.json`), loaded at client start.
     touch_settings: horizon_client_render::touch::Settings,
+    #[cfg(target_os = "android")]
+    android_touch_controls: horizon_client_render::android_touch::TouchControls,
+    #[cfg(target_os = "android")]
+    android_touch_ui: crate::touch_ui::TouchUi,
+    #[cfg(target_os = "android")]
+    android_touch_held: android_touch_bridge::AndroidTouchHeld,
     tutorial: tutorial::Tutorial,
     tutorial_toasts: Vec<tutorial::HintToast>,
     /// The `SystemToastId.NARRATOR_TOGGLE` toast, wherever the player is.
@@ -2833,7 +2841,47 @@ impl Game<'_> {
             let eye = [x, y + f64::from(e.eye_height), z];
             return Some((eye, pick_view_vector(e.y_rot, e.x_rot)));
         }
-        Some((self.eye_position()?, pick_view_vector(self.yaw, self.pitch)))
+        let forward = pick_view_vector(self.yaw, self.pitch);
+        let eye = self.eye_position()?;
+        #[cfg(target_os = "android")]
+        let (eye, forward) = {
+            if let Some(point) = self
+                .android_touch_controls
+                .aim
+                .or(self.android_touch_held.touch_aim)
+            {
+                let fov = f64::from(self.fov_degrees(1.0, eye));
+                let [w, h] = self.android_surface_size();
+                let aspect = f64::from(w) / f64::from(h.max(1));
+                if !self.camera_type.is_first_person() {
+                    let cam_pos = self.view.position;
+                    let cam_fwd = pick_view_vector(self.view.y_rot, self.view.x_rot);
+                    let cam_up = pick_view_vector(self.view.y_rot, self.view.x_rot - 90.0);
+                    let dir = horizon_client_render::android_touch::screen_direction(
+                        cam_fwd, cam_up, point, aspect, fov,
+                    );
+                    // Advance ray origin from 3rd-person camera to the plane through the player's eye
+                    // so interaction reach stays anchored near the player while aiming accurately under the finger.
+                    let off = [eye[0] - cam_pos[0], eye[1] - cam_pos[1], eye[2] - cam_pos[2]];
+                    let along = (off[0] * dir[0] + off[1] * dir[1] + off[2] * dir[2]).max(0.0);
+                    let origin = [
+                        cam_pos[0] + dir[0] * along,
+                        cam_pos[1] + dir[1] * along,
+                        cam_pos[2] + dir[2] * along,
+                    ];
+                    (origin, dir)
+                } else {
+                    let up = pick_view_vector(self.yaw, self.pitch - 90.0);
+                    let dir = horizon_client_render::android_touch::screen_direction(
+                        forward, up, point, aspect, fov,
+                    );
+                    (eye, dir)
+                }
+            } else {
+                (eye, forward)
+            }
+        };
+        Some((eye, forward))
     }
     /// `Player.blockInteractionRange`: the block pick's and mining's reach.
     fn reach(&self) -> f64 {
@@ -10078,6 +10126,8 @@ impl Game<'_> {
         let mut hud = std::mem::replace(&mut self.hud_batch, HudBatch::scratch([1, 1]));
         // A reload overlay draws this frame only, so neither reuse nor cache its batch.
         let transient_overlay = reload.is_some() || self.reload_overlay_draw.is_some();
+        #[cfg(target_os = "android")]
+        let transient_overlay = transient_overlay || self.android_touch_busy();
         // Past a few hundred fps the HUD is the same batch frame after frame.
         if !transient_overlay && self.reuse_hud(&mut hud, size) {
             return hud;
@@ -10098,6 +10148,16 @@ impl Game<'_> {
         self.resolve_inline_profiles(&hud.inline_profiles);
         if let Some((frame, style, logo)) = reload {
             frame.draw(&mut hud, &self.gui.atlas, &style, &logo);
+        }
+        #[cfg(target_os = "android")]
+        {
+            self.android_draw_touch_overlay(&mut hud);
+            static FIRST_GAME_HUD: std::sync::Once = std::sync::Once::new();
+            FIRST_GAME_HUD.call_once(|| {
+                horizon_client_render::android_runtime::mark_game_first_frame();
+                horizon_client_render::android_runtime::note_phase("game.first_frame");
+                log::info!("Horizon: first App::Ready(Game) HUD frame built");
+            });
         }
         self.hud_built(&hud, size, !transient_overlay);
         hud
@@ -10330,6 +10390,13 @@ impl Game<'_> {
         // a touch there does not lift the AFK cap either.
         if matches!(event, WindowEvent::Touch(_)) && !self.scripted_run() {
             self.last_input = Instant::now();
+        }
+        #[cfg(target_os = "android")]
+        if let WindowEvent::Touch(touch) = &event
+            && !self.scripted_run()
+            && self.android_handle_touch(event_loop, *touch)
+        {
+            return;
         }
         if !self.pad_synthetic_input() && window_handler::should_reassert_pointer_capture(&event) {
             self.reassert_pointer_capture();
@@ -11579,6 +11646,11 @@ impl Game<'_> {
                     horizon_client::spans::time("recover_device", || self.recover_device())?;
                     self.observe_fullscreen();
                     self.sync_ime();
+                    #[cfg(target_os = "android")]
+                    {
+                        self.android_poll_ime();
+                        self.android_tick_touch(event_loop);
+                    }
                     let now = Instant::now();
                     horizon_threads::work::tick_start();
                     // The simulation delta: every pass advances `previous`, so ticking,
@@ -12418,6 +12490,16 @@ impl<'a> Game<'a> {
             touch_settings: horizon_client_render::touch::Settings::load(
                 &Self::touch_settings_path(),
             ),
+            #[cfg(target_os = "android")]
+            android_touch_controls: {
+                let mut tc = horizon_client_render::android_touch::TouchControls::default();
+                tc.settings = horizon_client_render::android_touch::Settings::load();
+                tc
+            },
+            #[cfg(target_os = "android")]
+            android_touch_ui: crate::touch_ui::TouchUi::default(),
+            #[cfg(target_os = "android")]
+            android_touch_held: Default::default(),
             tutorial,
             tutorial_toasts: Vec::new(),
             narrator_toast: None,

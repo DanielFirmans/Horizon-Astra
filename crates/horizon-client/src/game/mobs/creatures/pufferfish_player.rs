@@ -10,7 +10,7 @@ use horizon_protocol::packets::play::{Clientbound, GameEvent};
 /// `ClientboundGameEventPacket.PUFFER_FISH_STING`.
 const PUFFER_FISH_STING: u8 = 9;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Whether the mob list at its stamp holds a pufferfish (a superset of the ones that can
     /// sting: the scan below still asks alive and inflated). One entry: the level in place
     /// changes with the tick's passes, and a miss only costs the scan.

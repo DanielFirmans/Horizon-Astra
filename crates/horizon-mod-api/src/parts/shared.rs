@@ -19,7 +19,7 @@ pub(crate) fn insert_part<P: ?Sized>(
     true
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     // A reference to the registrar's canonical requests while Hooks::register is in flight.
     // The table is moved, not copied, into Installed when registration finishes.
     pub(crate) static REGISTERING_KEYS: RefCell<Option<Rc<RefCell<horizon_mod_runtime::registry_keys::Requests>>>> = const { RefCell::new(None) };

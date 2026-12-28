@@ -380,7 +380,7 @@ fn building_player(g: &horizon_client::lan::guest::Guest) -> BuildingPlayer {
 
 use horizon_client::lan::guest_list::GuestList;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The hub's bodies for the turns of one `tick_guests`, built once instead
     /// of for every turn (players x turns a tick), with the guest list's layout
     /// they were built for. A guest's entry is refreshed when its turn ends

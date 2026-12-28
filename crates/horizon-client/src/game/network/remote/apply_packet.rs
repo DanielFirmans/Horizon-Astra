@@ -204,6 +204,7 @@ impl Game<'_> {
                     r.chat_validators.clear();
                     r.chat_sessions.clear();
                 }
+                self.last_input = Instant::now();
                 // handleLogin makes a new MultiPlayerGameMode (carried index 0) and a
                 // new LocalPlayer (slot 0, no effects, riding nothing: the server
                 // pairs a vehicle again with ClientboundSetPassengersPacket).

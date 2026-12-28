@@ -450,7 +450,11 @@ fn metal_solid_bounds(
 /// Macs use it too, with no tiled-memory discard penalty. Metal reports no PCI
 /// vendor, so the name is what tells Apple's GPUs apart.
 fn tiled_solid_gpu(info: &wgpu::AdapterInfo) -> bool {
-    info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple")
+    (info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple"))
+        || (cfg!(target_os = "android")
+            && info.backend == wgpu::Backend::Vulkan
+            && info.name.contains("Adreno")
+            && crate::android_runtime::adreno_split_solid())
 }
 
 /// The vertices flat draws bind for a call's page key: a page of the section arena, or of
@@ -3688,11 +3692,11 @@ impl Renderer {
         // now on, noted before the adapter wait below wakes a load beside
         // this renderer, so that load reads it.
         crate::hud::note_atlas_limit(device.limits().max_texture_dimension_2d);
-        // The next resource load plans its block textures for this adapter's arrays.
-        note_adapter_sprite_arrays(&adapter.limits());
+        // The next resource load plans its block textures for this device's arrays.
+        note_adapter_sprite_arrays(&device.limits());
         // Computed once: the sprite arrays, the shaders' constants and the
         // shader pack atlas all cut the sprites by it.
-        let (bound_arrays, split) = check_layers(&adapter, layers)?;
+        let (bound_arrays, split) = device::check_device_layers(&adapter, &device.limits(), layers)?;
         // The shaders built below read the count; a replacement that fails puts the
         // kept renderer's back.
         let mut bound = BoundArrays::set(&BOUND_SPRITE_ARRAYS, bound_arrays);
@@ -3818,7 +3822,11 @@ impl Renderer {
         let pipelines_step = crate::spans::startup::step("renderer.pipelines_textures");
         let shown_panorama = previous.map(|renderer| &renderer.panorama);
         let terrain_step = crate::spans::startup::step("renderer.terrain_pipelines");
-        let gpu_timer = timing::GpuTimer::new(&device, &queue);
+        let gpu_timer = if cfg!(target_os = "android") {
+            None
+        } else {
+            timing::GpuTimer::new(&device, &queue)
+        };
         let shader = kept.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Horizon terrain"),
             source: wgpu::ShaderSource::Wgsl(terrain_shader().into()),

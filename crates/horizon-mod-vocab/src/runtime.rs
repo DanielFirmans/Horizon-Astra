@@ -113,7 +113,7 @@ impl Installed {
 pub(crate) static MODS: OnceLock<Installed> = OnceLock::new();
 
 #[cfg(any(test, feature = "testing"))]
-thread_local! {
+horizon_core::horizon_tls! {
     pub(crate) static TEST_MODS: std::cell::Cell<Option<&'static Installed>> = const { std::cell::Cell::new(None) };
 }
 
@@ -201,7 +201,7 @@ pub(crate) fn mods() -> &'static [ModEntry] {
 /// cleared, so a later or partial report adds to the table instead of replacing it.
 static PATCHED: OnceLock<Box<[std::sync::atomic::AtomicBool]>> = OnceLock::new();
 
-thread_local! {
+horizon_core::horizon_tls! {
     #[cfg(any(test, feature = "testing"))]
     static TEST_PATCHED: std::cell::Cell<Option<&'static [std::sync::atomic::AtomicBool]>> = const { std::cell::Cell::new(None) };
 }

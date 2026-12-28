@@ -14,7 +14,7 @@ use horizon_client::{
 };
 use std::cell::Cell;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Nesting depth of `can_harvest_block`, `player_harvest_check`, and `player_break_speed`
     /// hook dispatches on this thread. `PlayerRef::destroy_progress` returns `None` while nonzero
     /// so a listener cannot re-enter itself without bound.

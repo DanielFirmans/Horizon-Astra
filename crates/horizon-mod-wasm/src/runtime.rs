@@ -252,6 +252,12 @@ pub(crate) fn test_engine() -> Engine {
 pub(crate) fn engine_config() -> wasmtime::Config {
     let mut config = wasmtime::Config::new();
     without_threads(&mut config);
+    #[cfg(target_os = "android")]
+    {
+        if let Err(err) = config.target("pulley64") {
+            log::warn!("horizon-mod-wasm: failed to select pulley64 target on Android: {err}");
+        }
+    }
     config.epoch_interruption(ENGINE_CONFIG.1);
     config.max_wasm_stack(horizon_guest_stack::GUEST_STACK_BYTES);
     // Wasmtime validates this bound even for synchronous engines. No async

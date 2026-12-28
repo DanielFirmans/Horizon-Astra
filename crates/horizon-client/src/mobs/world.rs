@@ -33,7 +33,7 @@ pub struct TargetInfo {
     /// `isPassenger`.
     pub passenger: bool,
 }
-thread_local! {
+horizon_core::horizon_tls! {
     static NEAR_BUF_POOL: std::cell::RefCell<Vec<Vec<u32>>> = const { std::cell::RefCell::new(Vec::new()) };
     static NEARBY_BUF_POOL: std::cell::RefCell<Vec<Vec<(f64, u32)>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -125,7 +125,7 @@ impl Drop for NearbyIter<'_> {
 /// itself a vehicle, and whether it is sleeping (the snapshot's flag; the player's is re-read
 /// in the loop).
 pub(super) type PushTarget = (Who, Vec3, bool, bool, bool, bool);
-thread_local! {
+horizon_core::horizon_tls! {
     static PUSH_TARGETS: std::cell::RefCell<Vec<PushTarget>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 /// This thread's list for `push_entities`, empty: a crowd would otherwise allocate one for

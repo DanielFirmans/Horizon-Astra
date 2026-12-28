@@ -593,7 +593,7 @@ pub fn fail_next_prepared_upload() {
 }
 
 #[cfg(feature = "test-support")]
-thread_local! {
+horizon_core::horizon_tls! {
     static FAIL_UPLOAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

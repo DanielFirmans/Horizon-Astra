@@ -322,10 +322,21 @@ mod hardware {
     }
 
     impl Game<'_> {
-        pub(super) fn pad_output_off(&mut self) {}
+        pub(super) fn pad_output_off(&mut self) {
+            #[cfg(target_os = "android")]
+            horizon_client_render::android_runtime::cancel_vibration();
+        }
         pub(super) fn pad_output_frame(&mut self) {}
-        pub(in crate::game) fn pad_close_output(&mut self) {}
-        pub(super) fn pad_vibrate(&mut self, _: Rumble, _: Pulse) {}
+        pub(in crate::game) fn pad_close_output(&mut self) {
+            #[cfg(target_os = "android")]
+            horizon_client_render::android_runtime::cancel_vibration();
+        }
+        pub(super) fn pad_vibrate(&mut self, _: Rumble, pulse: Pulse) {
+            #[cfg(target_os = "android")]
+            horizon_client_render::android_runtime::vibrate(pulse);
+            #[cfg(not(target_os = "android"))]
+            let _ = pulse;
+        }
         pub(super) fn pad_devices_status(&self) -> Value {
             json!({ "backend": false, "controllers": [] })
         }
@@ -484,6 +495,12 @@ impl Game<'_> {
             // held again after it.
             _ if self.scripted_run() => None,
             Some(state) => Some(state),
+            #[cfg(target_os = "android")]
+            None => {
+                horizon_client_render::android_runtime::poll_gamepad_connections();
+                Some(horizon_client_render::android_runtime::pad_state())
+            }
+            #[cfg(not(target_os = "android"))]
             None => Some(self.pad.read()),
         };
         // With a tap that began and ended since the last poll. One from a time the pad wasn't

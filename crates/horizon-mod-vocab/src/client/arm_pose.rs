@@ -130,7 +130,7 @@ fn table() -> &'static [PoseInfo] {
 }
 
 #[cfg(any(test, feature = "testing"))]
-thread_local! {
+horizon_core::horizon_tls! {
     static TEST_POSES: std::cell::Cell<Option<&'static [PoseInfo]>> = const { std::cell::Cell::new(None) };
 }
 #[cfg(any(test, feature = "testing"))]

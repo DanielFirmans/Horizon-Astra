@@ -38,6 +38,6 @@ pub fn respawn_position_game_thread() {
     mark_game_thread();
 }
 
-std::thread_local! {
+horizon_core::horizon_tls! {
     static FALLING_TICKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }

@@ -63,7 +63,7 @@ static WARNED: AtomicU32 = AtomicU32::new(0);
 /// A window frame ran out of memory where no fallback of its own caught it (warned of once).
 static FRAME_WARNED: AtomicBool = AtomicBool::new(false);
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// A scaled screenshot's frame is being drawn (`in_screenshot`).
     static SCREENSHOT: Cell<bool> = const { Cell::new(false) };
     /// A `made` found no room since the window frame began (`begin_frame`).

@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 /// thread's stack and end the server.
 pub const MAX_DEPTH: u32 = 512;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static DEPTH: Cell<u32> = const { Cell::new(0) };
     static ACTIVE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }

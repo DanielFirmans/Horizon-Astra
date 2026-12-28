@@ -1,7 +1,7 @@
 use super::*;
 use std::cell::Cell;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static IN_ICON_HOOK: Cell<bool> = const { Cell::new(false) };
 }
 

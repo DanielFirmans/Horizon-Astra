@@ -35,7 +35,7 @@ pub struct Archetypes {
 }
 
 static SERVER: RwLock<Weak<Archetypes>> = RwLock::new(Weak::new());
-thread_local! {
+horizon_core::horizon_tls! {
     // The local client and integrated server use separate item/tag tables.
     static CLIENT: RefCell<Weak<Archetypes>> = const { RefCell::new(Weak::new()) };
 }

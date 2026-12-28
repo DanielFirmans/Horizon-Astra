@@ -303,6 +303,8 @@ impl Game<'_> {
         ui.open_at(!from_title && self.title.is_none(), page);
         ui.minecart_improvements = minecart_improvements;
         ui.languages = lang::available(&[&self.pack.source]);
+        #[cfg(target_os = "android")]
+        self.list_android_builtin_mods();
         self.refresh_pack_lists();
         if direct {
             self.capture(false);
@@ -350,6 +352,10 @@ impl Game<'_> {
         }
     }
     pub(super) fn draw_options(&mut self, batch: &mut HudBatch) {
+        #[cfg(target_os = "android")]
+        if self.ui.options.page() == horizon_client_render::options_ui::Page::Skin {
+            return;
+        }
         let cursor = self.cursor.pixel();
         self.watch_pack_folder();
         let tuning =
@@ -595,6 +601,8 @@ impl Game<'_> {
                     self.apply_settings();
                     self.switch_mods();
                     self.sync_native_switches();
+                    #[cfg(target_os = "android")]
+                    self.sync_android_builtin_switches();
                     self.sync_pregen_option();
                     self.sync_agent_control();
                     self.ui.options.agent_status = self.agent_status_lines();

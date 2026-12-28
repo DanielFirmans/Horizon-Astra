@@ -1075,6 +1075,13 @@ impl PackScreen {
         // The browser's own box counts: the game routes typing by this.
         self.browser_typing() || (self.confirm.is_none() && self.focus == Focus::Search)
     }
+    pub fn search_value(&self) -> &str {
+        if self.browser_typing() {
+            &self.browser_search.value
+        } else {
+            &self.search.value
+        }
+    }
     /// Resize (`Screen.init` on a new size: `repositionElements`).
     pub fn resize(&mut self, m: &Measure, width: i32, height: i32) {
         self.width = width;

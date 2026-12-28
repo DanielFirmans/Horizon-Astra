@@ -63,7 +63,7 @@ pub(super) fn walk(rows: &[Guest], area: Aabb, f: &mut impl FnMut(usize, &Guest)
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Whether this thread is inside a query, holding an index: a query from inside it must not wait for one.
     static QUERYING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

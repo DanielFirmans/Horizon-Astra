@@ -211,6 +211,9 @@ fn key_of(commit: Option<&str>, named: Option<&str>, states: usize, biomes: usiz
     match (commit, named.filter(|n| !n.is_empty())) {
         (Some(commit), _) => commit.hash(&mut hasher),
         (None, Some(named)) => named.hash(&mut hasher),
+        #[cfg(target_os = "android")]
+        (None, None) => "android-26.4.1".hash(&mut hasher),
+        #[cfg(not(target_os = "android"))]
         (None, None) => std::env::current_exe()
             .and_then(|exe| exe.metadata()?.modified())
             .ok()

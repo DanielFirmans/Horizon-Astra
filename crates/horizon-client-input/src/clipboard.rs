@@ -136,6 +136,20 @@ pub struct SystemClipboard {
     copied: RefCell<Option<String>>,
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub struct PlatformClipboard {
+    pub get: fn() -> Option<String>,
+    pub set: fn(&str),
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+static PLATFORM_CLIPBOARD: std::sync::OnceLock<PlatformClipboard> = std::sync::OnceLock::new();
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn install_platform_clipboard(get: fn() -> Option<String>, set: fn(&str)) {
+    let _ = PLATFORM_CLIPBOARD.set(PlatformClipboard { get, set });
+}
+
 impl SystemClipboard {
     /// The text last copied by the game.
     pub fn copied(&self) -> Option<String> {
@@ -153,7 +167,14 @@ impl SystemClipboard {
     /// `KeyboardHandler.getClipboard`: empty when there is no text.
     pub fn text(&self) -> String {
         #[cfg(any(target_os = "android", target_os = "ios"))]
-        return self.copied().unwrap_or_default();
+        {
+            if let Some(cb) = PLATFORM_CLIPBOARD.get()
+                && let Some(text) = (cb.get)()
+            {
+                return text;
+            }
+            return self.copied().unwrap_or_default();
+        }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             let mut system = self.system();
@@ -177,6 +198,10 @@ impl SystemClipboard {
             return;
         }
         *self.copied.borrow_mut() = Some(text.to_owned());
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Some(cb) = PLATFORM_CLIPBOARD.get() {
+            (cb.set)(text);
+        }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             let mut system = self.system();

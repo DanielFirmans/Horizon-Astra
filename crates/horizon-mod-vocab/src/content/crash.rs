@@ -11,7 +11,7 @@ struct CrashOwner {
     frame: u64,
     next_frame: u64,
 }
-thread_local! {
+horizon_core::horizon_tls! {
     static CURRENT_CRASH_OWNER: Cell<CrashOwner> = const { Cell::new(CrashOwner {
         call: None, frame: 0, next_frame: 0,
     }) };
@@ -171,7 +171,7 @@ pub fn enter_native_mod(call: ModCall) -> ModGuard {
     crate::dispatch_scope::enter(call)
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static RECOVERY_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 

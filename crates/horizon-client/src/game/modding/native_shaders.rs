@@ -23,7 +23,7 @@ use super::{Game, Vertex};
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 const RED: u32 = 0xFF5555;
 
-thread_local! {
+horizon_core::horizon_tls! {
     // Loader outcomes survive renderer replacement; rejected files must not cause a rebuild loop.
     // Each is the pack's files (`fingerprint`) and whether a version of the pack draws since:
     // those files, or the last good ones before them (`remember_look`).

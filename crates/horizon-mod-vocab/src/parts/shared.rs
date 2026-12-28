@@ -190,7 +190,7 @@ pub(crate) fn requested_keys() -> &'static horizon_mod_runtime::registry_keys::R
 
 pub(crate) static INSTALLED: OnceLock<Installed> = OnceLock::new();
 #[cfg(any(test, feature = "testing"))]
-thread_local! {
+horizon_core::horizon_tls! {
     /// Tests install their own parts per thread, as they do their mods (`TEST_MODS`).
     pub(crate) static TEST_PARTS: Cell<Option<&'static Installed>> = const { Cell::new(None) };
 }

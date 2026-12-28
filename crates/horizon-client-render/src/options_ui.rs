@@ -1611,6 +1611,8 @@ pub enum Page {
     Pvp,
     /// CreditsAndAttributionScreen.
     Credits,
+    /// Android device, memory, and crash diagnostics summary & export.
+    Diagnostics,
     /// Horizon Settings: every page Horizon adds, as a mod's settings
     /// screen hangs off vanilla's Options.
     Horizon,
@@ -1665,6 +1667,10 @@ pub(crate) enum Act {
     AccessibilityHelp,
     /// Credits & Attribution's Credits button (WinScreen without the poem).
     Credits,
+    /// Android Diagnostics page actions.
+    DiagExport,
+    DiagCopy,
+    DiagOpenReports,
     CopyAgentDetails,
     /// AI Agent: start or stop the repro recording.
     ToggleRecording,
@@ -2016,6 +2022,8 @@ pub struct OptionsUi {
     /// The page's layout at `layout_key`: shared by the drawing, the hit
     /// tests and the scroll, so all three read the same rectangles.
     layout_cache: Option<((f32, f32, u64, u32), std::sync::Arc<OptionsLayout>)>,
+    /// Inline feedback shown on the Diagnostics page after export/copy/open.
+    diag_status: Option<String>,
     /// How many layouts were made (the caching test).
     #[cfg(test)]
     layouts_built: u32,
@@ -2100,9 +2108,17 @@ impl Default for OptionsUi {
             wide_extras: Vec::new(),
             rev: 0,
             layout_cache: None,
+            diag_status: None,
             #[cfg(test)]
             layouts_built: 0,
         }
+    }
+}
+
+impl OptionsUi {
+    /// True while a scrollbar thumb or slider is actively dragged.
+    pub fn is_dragging_or_scrolling(&self) -> bool {
+        self.scrollbar_drag_y.is_some() || self.dragging.is_some()
     }
 }
 fn option_widget(s: &Settings, opt: Opt, x: f32, y: f32, w: f32) -> Widget {
@@ -2465,7 +2481,7 @@ impl OptionsUi {
     pub fn typing(&self) -> bool {
         self.resource_error.is_none()
             && match self.page() {
-                Page::Language => true,
+                Page::Language => self.language_search.focused,
                 Page::Packs => self
                     .pack_screen
                     .as_ref()
@@ -2481,6 +2497,31 @@ impl OptionsUi {
                     None => self.settings_search_active(),
                 },
             }
+    }
+    /// Current text inside the focused search/input box (for seeding Android IME).
+    pub fn focused_text_value(&self) -> Option<String> {
+        match self.page() {
+            Page::Language if self.language_search.focused => {
+                Some(self.language_search.value.clone())
+            }
+            Page::Packs => self
+                .pack_screen
+                .as_ref()
+                .filter(|p| p.search_focused())
+                .map(|p| p.search_value().to_owned()),
+            Page::Mods => self
+                .mods_screen
+                .as_ref()
+                .filter(|p| p.search_focused())
+                .map(|p| p.search_value().to_owned()),
+            Page::NativeMod(_) => self
+                .native_box
+                .as_ref()
+                .filter(|(k, _)| Some(*k) == self.focused_field())
+                .map(|(_, edit)| edit.value.clone()),
+            _ if self.settings_search_active() => Some(self.settings_search.value.clone()),
+            _ => None,
+        }
     }
     /// The mod text field with the focus, by (mod, setting, entry).
     fn focused_field(&self) -> Option<(usize, usize, usize)> {
@@ -2804,6 +2845,7 @@ impl OptionsUi {
             Page::Extras => "horizon.pages.extras",
             Page::Pvp => "horizon.pages.pvp",
             Page::Credits => "credits_and_attribution.screen.title",
+            Page::Diagnostics => "Diagnostics",
             Page::Horizon => "horizon.pages.settings",
             Page::Agent => "horizon.pages.agent",
             Page::SplitProfiles => "horizon.pages.split_profiles",
@@ -3698,6 +3740,19 @@ impl OptionsUi {
                     self.push(Page::NativeMod(i));
                     events.push(Event::NativeSettings(i));
                 }
+                Do::Toggle(i) => {
+                    if let Some(m) = s.mods.installed.get(i) {
+                        let id = m.id.clone();
+                        if s.mods.disabled.contains(&id) {
+                            s.mods.disabled.remove(&id);
+                            s.mods.enabled.insert(id);
+                        } else {
+                            s.mods.enabled.remove(&id);
+                            s.mods.disabled.insert(id);
+                        }
+                        events.push(Event::Changed);
+                    }
+                }
                 Do::Link(url) => events.push(Event::OpenLink(url)),
                 Do::Copy(text) => events.push(Event::CopyText(text)),
             }
@@ -3961,6 +4016,19 @@ impl OptionsUi {
                         Act::HudEditor => events.push(Event::HudEditor),
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
+                        Act::DiagExport => {
+                            if let Ok(path) = crate::android_runtime::diagnostics_export() {
+                                events.push(Event::CopyText(path));
+                            }
+                        }
+                        Act::DiagCopy => {
+                            events.push(Event::CopyText(
+                                crate::android_runtime::diagnostics_summary(),
+                            ));
+                        }
+                        Act::DiagOpenReports => {
+                            let _ = crate::android_runtime::open_documents("reports");
+                        }
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
                         Act::ToggleRecording => events.push(Event::ToggleRecording),
                         Act::ExportRepro => events.push(Event::ExportRepro),
@@ -5080,6 +5148,33 @@ impl OptionsUi {
                         Act::HudEditor => events.push(Event::HudEditor),
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
+                        Act::DiagExport => match crate::android_runtime::diagnostics_export() {
+                            Ok(path) => {
+                                let name = std::path::Path::new(&path)
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or(&path);
+                                self.diag_status = Some(format!("Saved: {name} (path copied)"));
+                                events.push(Event::CopyText(path));
+                            }
+                            Err(e) => {
+                                self.diag_status = Some(format!("Export failed: {e}"));
+                            }
+                        },
+                        Act::DiagCopy => {
+                            events.push(Event::CopyText(
+                                crate::android_runtime::diagnostics_summary(),
+                            ));
+                            self.diag_status = Some("Diagnostics summary copied".into());
+                        }
+                        Act::DiagOpenReports => {
+                            let ok = crate::android_runtime::open_documents("reports");
+                            self.diag_status = Some(if ok {
+                                "Opened Reports folder".into()
+                            } else {
+                                "Cannot open Reports folder".into()
+                            });
+                        }
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
                         Act::ToggleRecording => events.push(Event::ToggleRecording),
                         Act::ExportRepro => events.push(Event::ExportRepro),

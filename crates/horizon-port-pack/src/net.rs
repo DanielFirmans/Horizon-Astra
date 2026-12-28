@@ -839,3 +839,23 @@ mod tests {
         set_proxy(None);
     }
 }
+
+pub fn redacted(spec: &str) -> String {
+    let (scheme, rest) = match spec.split_once("://") {
+        Some((scheme, rest)) => (format!("{scheme}://"), rest),
+        None => (String::new(), spec),
+    };
+    match rest.rfind('@') {
+        Some(at) => format!("{scheme}***@{}", &rest[at + 1..]),
+        None => spec.to_owned(),
+    }
+}
+
+pub fn socks(spec: &str) -> bool {
+    matches!(
+        spec.split_once("://")
+            .map(|(s, _)| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("socks" | "socks4" | "socks4a" | "socks5" | "socks5h")
+    )
+}

@@ -9,7 +9,7 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 /// Whether spans recorded for every thread also read the thread's CPU clock (two syscalls a span).
 /// Off while only the dedicated server's slow ring wants them: wall time is what a lag spike needs.
 static CPU: AtomicBool = AtomicBool::new(true);
-thread_local! {
+horizon_core::horizon_tls! {
     static SPANS: RefCell<Vec<Span>> = const { RefCell::new(Vec::new()) };
     /// Spans recorded on this thread alone, wall time only ([`record_here`]).
     static HERE: Cell<bool> = const { Cell::new(false) };
@@ -1430,4 +1430,14 @@ mod tests {
         assert!(threads.len() <= timeline::RUN_THREADS_MAX);
         assert!(ours(&threads, "lane-").len() < timeline::RUN_THREADS_MAX);
     }
+}
+
+static RECORD_TIMINGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TIMINGS: std::sync::LazyLock<std::sync::Mutex<Vec<(&'static str, std::time::Duration)>>> =
+    std::sync::LazyLock::new(Default::default);
+pub fn record_timings(on: bool) {
+    RECORD_TIMINGS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn drain_timings() -> Vec<(&'static str, std::time::Duration)> {
+    std::mem::take(&mut *TIMINGS.lock().unwrap_or_else(|e| e.into_inner()))
 }

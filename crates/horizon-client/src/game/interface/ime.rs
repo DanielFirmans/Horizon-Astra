@@ -47,17 +47,43 @@ impl Game<'_> {
 
     /// Allow the input method only while a text box has focus.
     pub(super) fn sync_ime(&mut self) {
-        let want = self.text_field_focused();
-        if want != self.ime_allowed
-            && let Some(window) = &self.window
+        #[cfg(target_os = "android")]
         {
-            window.set_ime_allowed(want);
+            if self.android_touch_ui.modal_pin
+                && matches!(
+                    self.android_touch_ui.custom_input_picker,
+                    horizon_client_render::android_touch::PickerStep::Keyboard { .. }
+                )
+            {
+                if self.ime_allowed {
+                    horizon_client_render::android_runtime::ime_hide();
+                    self.ime_allowed = false;
+                }
+                return;
+            }
+            if self.android_touch_controls.editor.is_some()
+                || self.android_touch_ui.preset_dialog.is_some()
+            {
+                return;
+            }
+        }
+        let want = self.text_field_focused();
+        if want != self.ime_allowed {
+            if let Some(window) = &self.window {
+                window.set_ime_allowed(want);
+            }
             self.ime_allowed = want;
             // The field lost the focus (or a new one took it): the composition
             // and the candidate window's place belong to the old one.
             self.ime_area = None;
             if !want {
                 preedit::reset();
+            }
+            #[cfg(target_os = "android")]
+            {
+                if !want {
+                    horizon_client_render::android_runtime::ime_hide();
+                }
             }
         }
     }
@@ -155,7 +181,12 @@ impl Game<'_> {
         if self.prompt_open() && !self.dialog_open() {
             return;
         }
-        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        let allow_newline = matches!(self.book, Some(BookScreen::Edit { .. }))
+            || self.dialog_typing_lines();
+        let text: String = text
+            .chars()
+            .filter(|c| !c.is_control() || (allow_newline && *c == '\n'))
+            .collect();
         // ScreenEvent.CharacterTyped.Pre: the input method's committed text
         // reaches a text box by characters, as a key's own text does, so the
         // open screen hears of each of them first and a cancelled one never

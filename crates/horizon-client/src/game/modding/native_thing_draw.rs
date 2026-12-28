@@ -138,7 +138,7 @@ struct Drawn {
     draw: ThingDraw,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Whether a mod listens to the pre and to the post hook this frame.
     static LISTENED: Cell<(bool, bool)> = const { Cell::new((false, false)) };
     /// The entity being drawn on this thread, while a mod listens to `render_non_living_post`.

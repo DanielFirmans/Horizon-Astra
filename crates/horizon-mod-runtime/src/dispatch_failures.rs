@@ -1,5 +1,5 @@
 //! Thread-owned synchronous guest-dispatch failure fence shared by engine and loader.
-thread_local! {
+horizon_core::horizon_tls! {
     static DISPATCH_FAILURE_GENERATION: std::rc::Rc<std::cell::Cell<u64>> =
         std::rc::Rc::new(std::cell::Cell::new(0));
 }

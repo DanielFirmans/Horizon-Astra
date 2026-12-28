@@ -608,7 +608,7 @@ mod kept_names {
         formatted: Text,
     }
 
-    thread_local! {
+    horizon_core::horizon_tls! {
         static KEPT: RefCell<Vec<Option<Kept>>> = const { RefCell::new(Vec::new()) };
     }
 

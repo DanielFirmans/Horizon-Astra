@@ -341,15 +341,21 @@ fn try_pool() -> Option<&'static rayon::ThreadPool> {
         .get_or_init(|| {
             made = true;
             log::info!("Horizon: starting the tick's helper threads");
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(horizon_threads::sizing::for_pool(
-                    horizon_threads::sizing::Pool::TickHelper,
-                ))
+            let requested = horizon_threads::sizing::for_pool(
+                horizon_threads::sizing::Pool::TickHelper,
+            );
+            #[cfg(target_os = "android")]
+            let requested = horizon_client_render::android_runtime::limit_workers(requested);
+            let builder = rayon::ThreadPoolBuilder::new()
+                .num_threads(requested)
                 .thread_name(|i| format!("tick-helper-{i}"))
                 .start_handler(|_| {
                     horizon_threads::behind_server();
                     horizon_threads::release_if_asked();
-                })
+                });
+            #[cfg(target_os = "android")]
+            let builder = builder.stack_size(8 * 1024 * 1024);
+            builder
                 .build()
                 .inspect_err(|e| log::warn!("Horizon: the tick's helper threads didn't start: {e}"))
                 .ok()
@@ -532,7 +538,7 @@ fn follow_frames() {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Whether this helper asked for the render thread's priority ([`follow_priority`]).
     static RAISED: Cell<bool> = const { Cell::new(false) };
 }

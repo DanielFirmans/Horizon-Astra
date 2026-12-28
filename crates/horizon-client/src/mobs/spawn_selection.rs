@@ -34,7 +34,7 @@ pub use crate::biome::{SpawnCost, parse_costs, parse_entries};
 mod parallel;
 pub use parallel::{Lane, Member, Pack, commit};
 
-thread_local! {
+horizon_core::horizon_tls! {
     static ATTEMPT_COUNTS: std::cell::Cell<[u64; 2]> = const { std::cell::Cell::new([0; 2]) };
 }
 /// Reset or publish once per natural-spawn tick, not once per chunk.

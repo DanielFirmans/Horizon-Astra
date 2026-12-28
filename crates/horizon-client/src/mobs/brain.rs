@@ -63,7 +63,7 @@ impl Timed {
         now > self.end
     }
 }
-thread_local! {
+horizon_core::horizon_tls! {
     static PAIRS_POOL: std::cell::RefCell<Vec<Vec<(Who, f64)>>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }

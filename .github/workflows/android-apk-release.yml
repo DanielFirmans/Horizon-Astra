@@ -1,0 +1,148 @@
+name: Android APK Release
+
+on:
+  push:
+    branches: [android-26.4.1-astra]
+    paths:
+      - .github/workflows/android-apk-release.yml
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: GitHub Release tag to upload the built APK into
+        required: false
+        default: v26.4.1-android-astra.9
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-upload:
+    name: Build & Upload APK (arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      HORIZON_TELEMETRY_URL: 'off'
+      RELEASE_TAG: ${{ inputs.release_tag || 'v26.4.1-android-astra.9' }}
+      APK_NAME: Horizon-Astra-26.4.1-arm64-v8a.apk
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          if [[ -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" ]]; then
+            sudo find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" -mindepth 1 -maxdepth 1 ! -name '28.2.13676358' -exec rm -rf {} +
+          fi
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Java 21 (Gradle / AGP)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Record Gradle JAVA_HOME
+        run: echo "GRADLE_JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+
+      - name: Setup Java 25 (Minecraft 26.4.1 exporter)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Record Prepare JAVA_HOME
+        run: echo "PREPARE_JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-linux-android
+
+      - name: Setup Gradle 8.14
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14'
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+          fi
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          df -h
+
+      - name: Prepare Minecraft 26.4.1 engine tables
+        run: |
+          python3 tools/android_prepare.py --java-home "$PREPARE_JAVA_HOME"
+          rm -rf .local/android/minecraft .local/android/jdk .local/android/prepare-*
+          df -h
+
+      - name: Build and audit arm64-v8a APK
+        run: |
+          python3 tools/android_build.py \
+            --abi arm64-v8a \
+            --public \
+            --profile fast \
+            --sdk "$ANDROID_HOME" \
+            --java-home "$GRADLE_JAVA_HOME" \
+            --gradle "$(command -v gradle)" \
+            --ndk-version 28.2.13676358 \
+            --build-tools-version 35.0.0
+
+      - name: Stage APK and SHA-256 checksum
+        run: |
+          mkdir -p dist
+          cp .local/android/apk/arm64-v8a/horizon-android-public.apk "dist/$APK_NAME"
+          (cd dist && sha256sum "$APK_NAME" > "$APK_NAME.sha256")
+          ls -lh dist/
+          cat "dist/$APK_NAME.sha256"
+
+      - name: Upload APK and checksum to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_REF_NAME" \
+              --title "Horizon Astra 26.4.1 (Android arm64-v8a)" \
+              --prerelease \
+              --notes "Automated build of Horizon Astra 26.4.1 (Android arm64-v8a, package \`horizon.astra.ell\`)."
+          fi
+          gh release upload "$RELEASE_TAG" \
+            "dist/$APK_NAME" \
+            "dist/$APK_NAME.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-astra-26.4.1-arm64-v8a
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload native crash symbols
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: horizon-astra-26.4.1-symbols-arm64-v8a
+          path: .local/android/native-symbols/
+          if-no-files-found: warn
+          retention-days: 30

@@ -31,7 +31,7 @@ struct State {
 pub static REFERENCED: AtomicU64 = AtomicU64::new(0);
 pub static MISSED: AtomicU64 = AtomicU64::new(0);
 
-thread_local! {
+horizon_core::horizon_tls! {
     static STATE: RefCell<State> = RefCell::default();
 }
 

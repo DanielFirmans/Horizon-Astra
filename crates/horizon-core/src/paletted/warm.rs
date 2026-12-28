@@ -152,7 +152,7 @@ impl Drop for Cached {
     }
 }
 
-thread_local! {
+crate::horizon_tls! {
     /// Most recently used first.
     static CACHE: RefCell<Vec<Cached>> = const { RefCell::new(Vec::new()) };
     static LOCAL_HITS: Cell<u64> = const { Cell::new(0) };

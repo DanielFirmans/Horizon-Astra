@@ -72,7 +72,7 @@ impl fmt::Debug for StackId {
     }
 }
 
-thread_local! {
+crate::horizon_tls! {
     static DISK_CODEC_DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 

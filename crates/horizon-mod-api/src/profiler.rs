@@ -21,7 +21,7 @@ static POOL_EPOCH: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static POOL: AtomicPtr<Pool> = AtomicPtr::new(std::ptr::null_mut());
 static CONTROL: Mutex<()> = Mutex::new(());
-thread_local! { static SLOT: Cell<(usize, usize)> = const { Cell::new((0, 0)) }; }
+horizon_core::horizon_tls! { static SLOT: Cell<(usize, usize)> = const { Cell::new((0, 0)) }; }
 
 /// One call, shared by native and wasm timing producers. Names are resolved at load time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

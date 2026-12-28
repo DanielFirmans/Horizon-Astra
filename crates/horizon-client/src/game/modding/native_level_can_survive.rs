@@ -15,7 +15,7 @@ use horizon_world::{level::LevelAccess, registry::BlockStateId};
 use mod_api::{LevelHost, LevelReadError, LevelRef};
 use std::cell::Cell;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Prevents recursive re-entry into `level_can_survive` from Part callbacks.
     static CAN_SURVIVE_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }

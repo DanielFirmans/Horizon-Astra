@@ -8,7 +8,7 @@ use horizon_core::{
 };
 use std::{cell::RefCell, collections::BTreeSet, sync::Arc};
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Pooled `f32` scratch buffers for ore-vein volumes and preliminary surface
     /// planes (typically four 64 KiB buffers per chunk).
     static DENSITY_BUFFER_POOL: RefCell<Vec<Vec<f32>>> = const { RefCell::new(Vec::new()) };

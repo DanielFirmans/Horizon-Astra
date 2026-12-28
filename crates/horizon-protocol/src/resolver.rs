@@ -5,7 +5,7 @@
 use crate::{Error, Result};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, ToSocketAddrs};
 
-mod dns;
+pub(super) mod dns;
 
 #[derive(Debug)]
 pub(crate) struct Resolved {

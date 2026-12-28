@@ -1278,7 +1278,16 @@ impl Cull {
             // Adreno's Vulkan driver (the AYANEO Pocket DS's Adreno 740, build 0676.41) now and
             // then leaves sections out with the early test, the world flashing black or
             // see-through as a block breaks; the test in the shader, as on Metal, holds.
-            wgpu::Backend::Vulkan if info.vendor == ADRENO => DepthTest::InShader,
+            wgpu::Backend::Vulkan
+                if info.vendor == ADRENO
+                    && (!cfg!(target_os = "android")
+                        || !crate::android_runtime::vulkan_early_depth()
+                        || !device
+                            .features()
+                            .contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST)) =>
+            {
+                DepthTest::InShader
+            }
             // Mesa's Nouveau OpenGL driver crashes with kernel pushbuf rejections and SIGSEGV
             // when fragment shaders write to storage buffers with early depth tests and indirect
             // execution (#15633).

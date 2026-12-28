@@ -4,6 +4,6 @@ pub fn take_destroys() -> Vec<(bool, u32)> {
     DESTROYS.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
-std::thread_local! {
+horizon_core::horizon_tls! {
     static HARVEST_READS: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
 }

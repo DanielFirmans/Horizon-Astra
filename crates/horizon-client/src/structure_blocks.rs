@@ -90,7 +90,7 @@ impl LootSnapshot {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Loot data this thread keeps to itself, read ahead of [`LOOT`]. A game
     /// never sets it: a test that installs a world pack's tables does, so the
     /// tables reach its own rolls only and never a test running beside it

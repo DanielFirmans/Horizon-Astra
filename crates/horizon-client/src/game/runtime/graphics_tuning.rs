@@ -145,6 +145,9 @@ impl Journal {
 }
 
 fn spawn_worker(dir: &Path, resources: &Path, scenario: &str) -> Result<Worker, Failure> {
+    if cfg!(target_os = "android") {
+        return Err(Failure::Unavailable);
+    }
     let game = std::env::current_exe().map_err(|_| Failure::Unavailable)?;
     let log = File::create(dir.join("worker.log")).map_err(|_| Failure::Unavailable)?;
     let stderr = log.try_clone().map_err(|_| Failure::Unavailable)?;
@@ -643,7 +646,8 @@ fn set_profile(g: &mut Graphics, profile: &Profile) -> bool {
 
 /// Called once a normal title-screen renderer has selected an adapter.
 pub(super) fn ready_at_title(resources: &Path, settings: &Settings) {
-    if TUNING.get().is_some()
+    if cfg!(target_os = "android")
+        || TUNING.get().is_some()
         || !cfg!(feature = "horizon-extras")
         || worker()
         || std::env::var_os("HORIZON_GRAPHICS_API").is_some()

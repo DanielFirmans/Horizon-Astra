@@ -9,6 +9,17 @@ use mod_api::{
 };
 use std::{convert::Infallible, result::Result};
 
+#[cfg(target_os = "android")]
+horizon_core::horizon_tls! {
+    static CREATIVE_SHIFT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    static CREATIVE_SELECTED_SLOT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static CREATIVE_SELECTED_NAME: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static CREATIVE_SELECTED_ITEM: std::cell::RefCell<Option<ItemStack>> = const { std::cell::RefCell::new(None) };
+    static CREATIVE_SPLIT_SLOTS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CREATIVE_SPLIT_BASE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static CREATIVE_SPLIT_ITEM: std::cell::RefCell<Option<ItemStack>> = const { std::cell::RefCell::new(None) };
+}
+
 fn api_stacks(items: &[ItemStack]) -> Vec<mod_api::ItemStack> {
     let mut stacks = Vec::with_capacity(items.len());
     stacks.extend(items.iter().filter_map(|stack| stack.try_into_api().ok()));
@@ -269,8 +280,337 @@ impl Game<'_> {
     pub(super) fn creative_tab_open(&self) -> bool {
         self.screen == Screen::Creative && !self.creative_screen.tab().inventory
     }
+    #[cfg(target_os = "android")]
+    const BEDROCK_SHIFT: f32 = 100.0;
+    #[cfg(target_os = "android")]
+    pub(super) fn creative_shift_get() -> f32 {
+        CREATIVE_SHIFT.with(std::cell::Cell::get)
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn creative_split_shift(width: f32) -> f32 {
+        let max_shift = ((width - Creative::WIDTH) * 0.5).max(0.0);
+        Self::BEDROCK_SHIFT.min(max_shift)
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn creative_split_fit(&self, width: f32) -> bool {
+        self.android_touch_controls.settings.mods_master_enabled
+            && self.android_touch_controls.settings.creative_split_inventory
+            && !self.creative_screen.tab().inventory
+            && width >= Creative::WIDTH * 2.0 + 4.0
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_clear_selection() {
+        CREATIVE_SELECTED_SLOT.with(|c| c.set(None));
+        CREATIVE_SELECTED_NAME.with(|c| *c.borrow_mut() = None);
+        CREATIVE_SELECTED_ITEM.with(|c| *c.borrow_mut() = None);
+        CREATIVE_SPLIT_SLOTS.with(|c| c.borrow_mut().clear());
+        CREATIVE_SPLIT_BASE.with(|c| c.set(0));
+        CREATIVE_SPLIT_ITEM.with(|c| *c.borrow_mut() = None);
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_on_right_panel(&self, batch: &HudBatch, p_gui: [f32; 2]) -> bool {
+        if !self.creative_split_fit(batch.width) {
+            return false;
+        }
+        let (cx_mid, cy_mid) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
+        let rx = cx_mid + Self::creative_split_shift(batch.width);
+        let ry = cy_mid;
+        p_gui[0] >= rx
+            && p_gui[0] < rx + Creative::WIDTH
+            && p_gui[1] >= ry
+            && p_gui[1] < ry + Creative::HEIGHT
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_catalog_at(&self, batch: &HudBatch, p_gui: [f32; 2]) -> Option<(usize, ItemStack)> {
+        if !self.creative_split_fit(batch.width) {
+            return None;
+        }
+        let shift = Self::creative_split_shift(batch.width);
+        let (ox0, oy) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
+        let ox = ox0 - shift;
+        if p_gui[0] < ox + 8.0 || p_gui[0] >= ox + 8.0 + 9.0 * 18.0 || p_gui[1] < oy + 17.0 || p_gui[1] >= oy + 17.0 + 6.0 * 18.0 {
+            return None;
+        }
+        let col = ((p_gui[0] - (ox + 9.0)) / 18.0).floor().clamp(0.0, 8.0) as usize;
+        let row = ((p_gui[1] - (oy + 18.0)) / 18.0).floor().clamp(0.0, 5.0) as usize;
+        let first_row = self.creative_screen.first_row(&self.pack.names);
+        let items = self.creative_screen.items(&self.pack.names);
+        let item_idx = (first_row + row) * 9 + col;
+        items.get(item_idx).cloned().map(|st| (item_idx, st))
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_right_slot_at(&self, batch: &HudBatch, p_gui: [f32; 2]) -> Option<usize> {
+        if !self.creative_split_fit(batch.width) {
+            return None;
+        }
+        let (cx_mid, cy_mid) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
+        let rx = cx_mid + Self::creative_split_shift(batch.width);
+        let ry = cy_mid;
+        for slot in Creative::inventory_slots() {
+            let Some((dx, dy)) = Creative::inventory_slot_position(slot) else {
+                continue;
+            };
+            if p_gui[0] >= rx + dx - 1.0
+                && p_gui[0] < rx + dx + 17.0
+                && p_gui[1] >= ry + dy - 1.0
+                && p_gui[1] < ry + dy + 17.0
+            {
+                return Some(slot);
+            }
+        }
+        None
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_select_catalog(&mut self, item_idx: usize, stack: ItemStack) {
+        let name = self.stack_hover_name(&stack);
+        CREATIVE_SELECTED_SLOT.with(|c| c.set(Some(item_idx)));
+        CREATIVE_SELECTED_NAME.with(|c| *c.borrow_mut() = Some(name));
+        CREATIVE_SELECTED_ITEM.with(|c| *c.borrow_mut() = Some(stack));
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_selected_slot() -> Option<usize> {
+        CREATIVE_SELECTED_SLOT.with(|c| c.get())
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_selected_item() -> Option<ItemStack> {
+        CREATIVE_SELECTED_ITEM.with(|c| c.borrow().clone())
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_place_selected_into(&mut self, slot: usize) -> bool {
+        let Some(mut st) = Self::android_creative_selected_item() else {
+            return false;
+        };
+        if (560..564).contains(&slot)
+            && !super::menu_clicks::armor_slot_accepts(self.items(), &st, slot)
+        {
+            return false;
+        }
+        let max_stack = horizon_client::menu::item_max_stack(
+            Some(&self.loop_context),
+            self.items(),
+            &st,
+        )
+        .max(1);
+        st.count = max_stack;
+        let before = (slot >= 560).then(|| self.player_equipment());
+        let target = match slot {
+            560..564 => &mut self.armor[slot - 560],
+            564 => &mut self.offhand,
+            0..36 => &mut self.inventory[slot],
+            _ => return false,
+        };
+        match target {
+            None => *target = Some(st),
+            Some(ex) if ex.item == st.item => {
+                ex.count = (ex.count + st.count).min(max_stack);
+            }
+            Some(_) => {
+                // Swap instead of silently destroying existing item: pick old item into carried? No,
+                // in catalog placement Starling replaces only empty/matching or leaves old item intact
+                // and updates selection/carried safely. Here we replace slot cleanly and float displaced item.
+                let displaced = target.replace(st);
+                self.carried = displaced;
+            }
+        }
+        if let Some(before) = before {
+            self.player_equipment_changed(&before);
+            self.apply_equipment();
+        }
+        if self.remote.is_some() {
+            self.send_creative_slots();
+        }
+        true
+    }
+    /// Starling / vanilla Shift+Click quick-move for right-panel double-tap (< 350ms):
+    /// first merges partial matching stacks left-to-right, then fills the leftmost empty slot.
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_quick_move(&mut self, slot: usize) -> bool {
+        if slot >= 36 {
+            return false;
+        }
+        let Some(mut moving) = self.inventory[slot].take() else {
+            return false;
+        };
+        let max_stack = horizon_client::menu::item_max_stack(
+            Some(&self.loop_context),
+            self.items(),
+            &moving,
+        )
+        .max(1);
+        let range: std::ops::Range<usize> = if slot < 9 { 9..36 } else { 0..9 };
+        let mut changed = false;
+        // Pass 1: fill existing partial matching stacks left-to-right (e.g. 9 -> 15).
+        for dst in range.clone() {
+            if moving.count == 0 {
+                break;
+            }
+            if let Some(ex) = self.inventory[dst].as_mut()
+                && ex.item == moving.item
+                && ex.count < max_stack
+            {
+                let add = moving.count.min(max_stack - ex.count);
+                ex.count += add;
+                moving.count -= add;
+                changed = true;
+            }
+        }
+        // Pass 2: place remainder into the leftmost empty slot.
+        let mut remaining = (moving.count > 0).then_some(moving);
+        if remaining.is_some() {
+            for dst in range {
+                if self.inventory[dst].is_none() {
+                    self.inventory[dst] = remaining.take();
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if let Some(left) = remaining {
+            self.inventory[slot] = Some(left);
+        }
+        if changed && self.remote.is_some() {
+            self.send_creative_slots();
+        }
+        changed
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_split_begin(&mut self, slot: usize) {
+        if slot >= 36 {
+            return;
+        }
+        let stack = self.inventory[slot].clone();
+        let Some(mut base_item) = stack else {
+            return;
+        };
+        let count = base_item.count;
+        if count <= 1 {
+            return;
+        }
+        base_item.count = count;
+        CREATIVE_SPLIT_BASE.with(|c| c.set(count));
+        CREATIVE_SPLIT_ITEM.with(|c| *c.borrow_mut() = Some(base_item));
+        CREATIVE_SPLIT_SLOTS.with(|c| {
+            let mut v = c.borrow_mut();
+            v.clear();
+            v.push(slot);
+        });
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_split_cancel(&mut self) {
+        CREATIVE_SPLIT_SLOTS.with(|c| c.borrow_mut().clear());
+        CREATIVE_SPLIT_ITEM.with(|c| {
+            let _ = c.borrow_mut().take();
+        });
+        CREATIVE_SPLIT_BASE.with(|c| c.set(0));
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_split_add_slot(&mut self, slot: usize) {
+        if slot >= 36 {
+            return;
+        }
+        let Some(base_item) = CREATIVE_SPLIT_ITEM.with(|c| c.borrow().clone()) else {
+            return;
+        };
+        let max_stack = horizon_client::menu::item_max_stack(
+            Some(&self.loop_context),
+            self.items(),
+            &base_item,
+        )
+        .max(1);
+        let compatible = match &self.inventory[slot] {
+            None => true,
+            Some(ex) => ex.item == base_item.item && ex.count < max_stack,
+        };
+        if !compatible {
+            return;
+        }
+        CREATIVE_SPLIT_SLOTS.with(|c| {
+            let mut v = c.borrow_mut();
+            if !v.contains(&slot) {
+                v.push(slot);
+            }
+        });
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn android_creative_split_commit(&mut self) {
+        let slots = CREATIVE_SPLIT_SLOTS.with(|c| std::mem::take(&mut *c.borrow_mut()));
+        let base_item = CREATIVE_SPLIT_ITEM.with(|c| c.borrow_mut().take());
+        let total = CREATIVE_SPLIT_BASE.with(|c| c.replace(0));
+        let Some(template) = base_item else {
+            return;
+        };
+        let valid_slots: Vec<usize> = slots.into_iter().filter(|&s| s < 36).collect();
+        if valid_slots.len() <= 1 || total == 0 {
+            return;
+        }
+        let origin = valid_slots[0];
+        let max_stack = horizon_client::menu::item_max_stack(
+            Some(&self.loop_context),
+            self.items(),
+            &template,
+        )
+        .max(1);
+        // Only split across other compatible slots without ever deleting existing items.
+        let targets: Vec<usize> = valid_slots[1..]
+            .iter()
+            .copied()
+            .filter(|&s| match &self.inventory[s] {
+                None => true,
+                Some(ex) => ex.item == template.item && ex.count < max_stack,
+            })
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let available = self.inventory[origin]
+            .as_ref()
+            .filter(|s| s.item == template.item)
+            .map(|s| s.count)
+            .unwrap_or(0);
+        if available <= 1 {
+            return;
+        }
+        let share = (available / (targets.len() as u32 + 1)).max(1);
+        let mut remaining = available;
+        for slot in targets {
+            if remaining <= share {
+                break;
+            }
+            let room = match &self.inventory[slot] {
+                None => max_stack,
+                Some(ex) if ex.item == template.item => max_stack.saturating_sub(ex.count),
+                _ => 0,
+            };
+            let give = share.min(room).min(remaining.saturating_sub(1));
+            if give == 0 {
+                continue;
+            }
+            match &mut self.inventory[slot] {
+                None => {
+                    let mut st = template.clone();
+                    st.count = give;
+                    self.inventory[slot] = Some(st);
+                }
+                Some(ex) => ex.count += give,
+            }
+            remaining -= give;
+        }
+        if let Some(src) = &mut self.inventory[origin] {
+            src.count = remaining;
+        }
+        self.carried = None;
+        if self.remote.is_some() {
+            self.send_creative_slots();
+        }
+    }
     pub(super) fn creative_origin(batch: &HudBatch) -> (f32, f32) {
-        batch.centered_origin(Creative::WIDTH, Creative::HEIGHT)
+        let (x, y) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
+        #[cfg(target_os = "android")]
+        {
+            return (x - Self::creative_shift_get(), y);
+        }
+        #[cfg(not(target_os = "android"))]
+        (x, y)
     }
     /// A creative tab's title: `itemGroup.*` for vanilla's; a mod tab's
     /// `itemGroup.<mod>.<name>`, else its `title` as a lang key (a mod's own
@@ -360,6 +700,12 @@ impl Game<'_> {
                 .collect();
             self.creative_screen.set_search_tooltip_lines(lines);
         }
+        #[cfg(target_os = "android")]
+        let split_on = self.creative_split_fit(batch.width);
+        #[cfg(target_os = "android")]
+        CREATIVE_SHIFT.with(|c| c.set(if split_on { Self::creative_split_shift(batch.width) } else { 0.0 }));
+        #[cfg(not(target_os = "android"))]
+        let split_on = false;
         let (ox, oy) = Self::creative_origin(batch);
         let selected = self.creative_screen.selected;
         // Only what is drawn of the tabs: their stacks stay where they are.
@@ -437,6 +783,19 @@ impl Game<'_> {
             [0.0; 2],
             [256.0; 2],
         );
+        // Split Creative (Starling b262ef.jpg): stretch left catalog to 6 rows of 9 items (hiding duplicate hotbar).
+        if split_on && !tab.inventory {
+            const ACROSS: f32 = 172.0;
+            for (from, to, height) in [(89.0f32, 107.0f32, 18.0f32), (107.0f32, 125.0f32, 4.0f32)] {
+                batch.texture_blit_baked(
+                    &self.gui.atlas,
+                    background,
+                    [ox, oy + to, ACROSS, height],
+                    [0.0, from],
+                    [256.0; 2],
+                );
+            }
+        }
         let (tx, ty) = Creative::tab_position(tab);
         batch.sprite(&self.gui.atlas, &tab_sprite(tab, true), ox + tx, oy + ty);
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
@@ -554,21 +913,46 @@ impl Game<'_> {
                     hovered = Some((stack.clone(), true));
                 }
             }
-            let drag = self.drag_view();
-            for c in 0..9 {
-                let (x, y) = (ox + 9.0 + c as f32 * 18.0, oy + 112.0);
-                horizon_client::widgets::target_as(
-                    [x, y, 16.0, 16.0],
-                    horizon_client::widgets::Kind::Slot,
-                );
-                let over = hovered_slot == Some(c);
-                if over {
-                    self.draw_slot_highlight(batch, false, x, y, Some(("creative", 45 + c as i32)));
+            if split_on {
+                // Split Creative (Starling b262ef.jpg): 6th catalog row replaces duplicate hotbar on the left window.
+                let row_idx = self.creative_screen.first_row(&self.pack.names) + 5;
+                let items = self.creative_screen.items(&self.pack.names);
+                for c in 0..9 {
+                    let (x, y) = (ox + 9.0 + c as f32 * 18.0, oy + 108.0);
+                    let over = cursor.0 >= x - 1.0
+                        && cursor.0 < x + 17.0
+                        && cursor.1 >= y - 1.0
+                        && cursor.1 < y + 17.0;
+                    if over {
+                        self.draw_slot_highlight(batch, false, x, y, Some(("creative", 45 + c as i32)));
+                    }
+                    if let Some(stack) = items.get(row_idx * 9 + c) {
+                        self.draw_item(batch, stack, x, y);
+                        if over {
+                            hovered = Some((stack.clone(), true));
+                        }
+                    }
+                    if over {
+                        self.draw_slot_highlight(batch, true, x, y, Some(("creative", 45 + c as i32)));
+                    }
                 }
-                self.draw_slot_item(batch, drag.as_ref(), c, &self.inventory[c], x, y);
-                if over {
-                    self.draw_slot_highlight(batch, true, x, y, Some(("creative", 45 + c as i32)));
-                    hovered = self.inventory[c].clone().map(|s| (s, false));
+            } else {
+                let drag = self.drag_view();
+                for c in 0..9 {
+                    let (x, y) = (ox + 9.0 + c as f32 * 18.0, oy + 112.0);
+                    horizon_client::widgets::target_as(
+                        [x, y, 16.0, 16.0],
+                        horizon_client::widgets::Kind::Slot,
+                    );
+                    let over = hovered_slot == Some(c);
+                    if over {
+                        self.draw_slot_highlight(batch, false, x, y, Some(("creative", 45 + c as i32)));
+                    }
+                    self.draw_slot_item(batch, drag.as_ref(), c, &self.inventory[c], x, y);
+                    if over {
+                        self.draw_slot_highlight(batch, true, x, y, Some(("creative", 45 + c as i32)));
+                        hovered = self.inventory[c].clone().map(|s| (s, false));
+                    }
                 }
             }
             let scrollable = self.creative_screen.rows(&self.pack.names) > 5;
@@ -588,7 +972,13 @@ impl Game<'_> {
         self.draw_creative_pages(batch, ox, oy);
         let browser_tip = self.draw_mod_browser(batch);
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
-        self.draw_carried(batch);
+        #[cfg(target_os = "android")]
+        let skip_first_carried = tab.inventory && self.creative_split_fit(batch.width);
+        #[cfg(not(target_os = "android"))]
+        let skip_first_carried = false;
+        if !skip_first_carried {
+            self.draw_carried(batch);
+        }
         if tab.inventory {
             if Self::creative_trash_hovered(batch, cursor) {
                 // `CreativeModeInventoryScreen`: the destroy slot's tooltip is
@@ -602,18 +992,20 @@ impl Game<'_> {
                 let tabs = self.creative_tooltip_tabs(&stack, false);
                 self.draw_stack_tooltip_with(batch, &stack, false, cursor.0, cursor.1, tabs);
             }
-        } else if let Some((item, grid)) = hovered
-            && self.tooltip_with_carried(&item)
+        } else if !split_on
+            && let Some((ref item, grid)) = hovered
+            && self.tooltip_with_carried(item)
         {
-            let tabs = self.creative_tooltip_tabs(&item, grid);
+            let tabs = self.creative_tooltip_tabs(item, grid);
             // A `CustomCreativeSlot`: TooltipFlag.asCreative.
-            self.draw_stack_tooltip_with(batch, &item, grid, cursor.0, cursor.1, tabs);
+            self.draw_stack_tooltip_with(batch, item, grid, cursor.0, cursor.1, tabs);
         }
         if let Some(lines) = effect_tip {
             self.draw_tooltip_lines(batch, &lines, cursor.0, cursor.1);
         }
         // CreativeModeInventoryScreen.checkTabHovering: a tab says its name.
-        if let Some(i) = Creative::hovered_tab(&tabs, self.creative_screen.page, (ox, oy), cursor)
+        if !split_on
+            && let Some(i) = Creative::hovered_tab(&tabs, self.creative_screen.page, (ox, oy), cursor)
             && let Some(t) = tabs.get(i)
         {
             let title = self.creative_tab_title(t);
@@ -621,6 +1013,203 @@ impl Game<'_> {
         }
         if let Some(tooltip) = browser_tip {
             self.draw_mod_browser_tooltip(batch, tooltip);
+        }
+        #[cfg(target_os = "android")]
+        if split_on && !tab.inventory {
+            let (cx_mid, cy_mid) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
+            let rx = cx_mid + Self::creative_split_shift(batch.width);
+            let ry = cy_mid;
+
+            // Crisp white selection border on the currently selected catalog item (Starling l84687.jpg).
+            let sel_slot = CREATIVE_SELECTED_SLOT.with(std::cell::Cell::get);
+            let first_row = self.creative_screen.first_row(&self.pack.names);
+            if let Some(item_idx) = sel_slot {
+                let first_vis = first_row * 9;
+                if item_idx >= first_vis && item_idx < first_vis + 54 {
+                    let rel = item_idx - first_vis;
+                    let sx = ox + 9.0 + (rel % 9) as f32 * 18.0;
+                    let sy = oy + 18.0 + (rel / 9) as f32 * 18.0;
+                    batch.fill(&self.gui.atlas, sx - 1.0, sy - 1.0, 18.0, 1.0, rgba(255, 255, 255, 255));
+                    batch.fill(&self.gui.atlas, sx - 1.0, sy + 16.0, 18.0, 1.0, rgba(255, 255, 255, 255));
+                    batch.fill(&self.gui.atlas, sx - 1.0, sy, 1.0, 16.0, rgba(255, 255, 255, 255));
+                    batch.fill(&self.gui.atlas, sx + 16.0, sy, 1.0, 16.0, rgba(255, 255, 255, 255));
+                }
+            }
+
+            // Exact vanilla `tab_inventory` window (195x136) with NO tabs and NO extra custom buttons/text.
+            batch.texture_blit_baked(
+                &self.gui.atlas,
+                "gui/container/creative_inventory/tab_inventory",
+                [rx, ry, Creative::WIDTH, Creative::HEIGHT],
+                [0.0; 2],
+                [256.0; 2],
+            );
+
+            // Live 3D Player preview at exact Starling coords: (73,6)..(105,49), scale 20.0, offset 0.0625.
+            self.draw_player_preview(
+                batch,
+                rx + 73.0,
+                ry + 6.0,
+                rx + 105.0,
+                ry + 49.0,
+                20.0,
+                0.0625,
+            );
+
+            // Exact Starling 2x2 crafting grid + result slot drawn with vanilla 1px bevel.
+            let craft_coords: [(usize, f32, f32); 5] = [
+                (100, 129.0, 5.0),
+                (101, 147.0, 5.0),
+                (102, 129.0, 23.0),
+                (103, 147.0, 23.0),
+                (200, 173.0, 14.0),
+            ];
+            let mut right_tip: Option<ItemStack> = None;
+            let over_trash;
+            for (slot_id, sx_off, sy_off) in craft_coords {
+                let (sx, sy) = (rx + sx_off, ry + sy_off);
+                batch.fill(&self.gui.atlas, sx - 1.0, sy - 1.0, 18.0, 18.0, rgba(55, 55, 55, 255));
+                batch.fill(&self.gui.atlas, sx, sy, 17.0, 17.0, rgba(255, 255, 255, 255));
+                batch.fill(&self.gui.atlas, sx, sy, 16.0, 16.0, rgba(139, 139, 139, 255));
+                let over = cursor.0 >= sx - 1.0
+                    && cursor.0 < sx + 17.0
+                    && cursor.1 >= sy - 1.0
+                    && cursor.1 < sy + 17.0;
+                if over {
+                    self.draw_slot_highlight(batch, false, sx, sy, None);
+                }
+                let stack_opt = if slot_id == 200 {
+                    self.craft_result()
+                } else {
+                    self.craft_grid[slot_id - 100].clone()
+                };
+                if let Some(st) = &stack_opt {
+                    self.draw_item(batch, st, sx, sy);
+                    if over {
+                        right_tip = Some(st.clone());
+                    }
+                }
+                if over {
+                    self.draw_slot_highlight(batch, true, sx, sy, None);
+                }
+            }
+
+            // Armor (560..564), Offhand (564), 27 Main Inventory (9..36), and 9 Hotbar (0..9) at exact vanilla positions.
+            let armor_icons = [
+                "gui/sprites/container/slot/helmet",
+                "gui/sprites/container/slot/chestplate",
+                "gui/sprites/container/slot/leggings",
+                "gui/sprites/container/slot/boots",
+            ];
+            for slot in Creative::inventory_slots() {
+                let Some((dx, dy)) = Creative::inventory_slot_position(slot) else {
+                    continue;
+                };
+                let (sx, sy) = (rx + dx, ry + dy);
+                let over = cursor.0 >= sx - 1.0
+                    && cursor.0 < sx + 17.0
+                    && cursor.1 >= sy - 1.0
+                    && cursor.1 < sy + 17.0;
+                if over {
+                    self.draw_slot_highlight(batch, false, sx, sy, None);
+                }
+                let stack_opt = match slot {
+                    560..564 => self.armor[slot - 560].as_ref(),
+                    564 => self.offhand.as_ref(),
+                    0..36 => self.inventory[slot].as_ref(),
+                    _ => None,
+                };
+                if let Some(st) = stack_opt {
+                    self.draw_item(batch, st, sx, sy);
+                    if over {
+                        right_tip = Some(st.clone());
+                    }
+                } else if (560..564).contains(&slot) {
+                    batch.sprite(&self.gui.atlas, armor_icons[slot - 560], sx, sy);
+                } else if slot == 564 {
+                    batch.sprite(&self.gui.atlas, "gui/sprites/container/slot/shield", sx, sy);
+                }
+                if over {
+                    self.draw_slot_highlight(batch, true, sx, sy, None);
+                }
+            }
+
+            // Exact Destroy Item red X slot at TRASH_POSITION = (173.0, 112.0).
+            let (tx, ty) = (rx + Creative::TRASH_POSITION.0, ry + Creative::TRASH_POSITION.1);
+            over_trash = cursor.0 >= tx - 1.0
+                && cursor.0 < tx + 17.0
+                && cursor.1 >= ty - 1.0
+                && cursor.1 < ty + 17.0;
+            if over_trash {
+                self.draw_slot_highlight(batch, false, tx, ty, None);
+                self.draw_slot_highlight(batch, true, tx, ty, None);
+            }
+
+            // Live preview of even-split drag slots (Starling ynbyq7.jpg: e.g. 32/32, 4/4/4...).
+            let split_slots = CREATIVE_SPLIT_SLOTS.with(|c| c.borrow().clone());
+            let split_base = CREATIVE_SPLIT_BASE.with(std::cell::Cell::get);
+            let split_tpl = CREATIVE_SPLIT_ITEM.with(|c| c.borrow().clone());
+            if !split_slots.is_empty() && split_base > 0 && let Some(ref tpl) = split_tpl {
+                let share = (split_base / split_slots.len() as u32).max(1);
+                let mut left = split_base;
+                for &slot in &split_slots {
+                    if left == 0 { break; }
+                    let Some((dx, dy)) = Creative::inventory_slot_position(slot) else { continue; };
+                    let mut preview = tpl.clone();
+                    let give = share.min(left);
+                    preview.count = give;
+                    left -= give;
+                    self.draw_slot_highlight(batch, false, rx + dx, ry + dy, None);
+                    self.draw_item(batch, &preview, rx + dx, ry + dy);
+                }
+            }
+
+            // Keep carried stack strictly ON TOP of both windows (Starling 1gi667.jpg).
+            self.draw_carried(batch);
+            // Dock item name cleanly at far RIGHT outside the right Inventory panel (Starling l84687.jpg, ynbyq7.jpg).
+            let docked_name = if over_trash {
+                Some(self.translate_with_fallback("inventory.binSlot", "Destroy Item"))
+            } else if let Some(ref item) = right_tip {
+                Some(self.stack_hover_name(item))
+            } else {
+                CREATIVE_SELECTED_NAME.with(|c| c.borrow().clone())
+            };
+            if let Some(name) = docked_name {
+                let tx = rx + Creative::WIDTH + 6.0;
+                let max_w = (batch.width - tx - 10.0).max(40.0);
+                let mut lines: Vec<String> = Vec::new();
+                let mut cur = String::new();
+                for word in name.split_whitespace() {
+                    let cand = if cur.is_empty() {
+                        word.to_owned()
+                    } else {
+                        format!("{cur} {word}")
+                    };
+                    if HudBatch::text_width(&self.gui.atlas, &cand) <= max_w || cur.is_empty() {
+                        cur = cand;
+                    } else {
+                        lines.push(std::mem::replace(&mut cur, word.to_owned()));
+                    }
+                }
+                if !cur.is_empty() {
+                    lines.push(cur);
+                }
+                let ty = (ry + 60.0).clamp(4.0, (batch.height - 20.0).max(4.0));
+                if batch.width - tx >= 48.0 {
+                    let joined = lines.join("\n");
+                    self.tooltip(batch, &joined, tx, ty);
+                } else {
+                    // Ultra-narrow screen fallback: dock below the panel so it never covers inventory slots.
+                    let joined = lines.join("\n");
+                    let tw = lines
+                        .iter()
+                        .map(|l| HudBatch::text_width(&self.gui.atlas, l))
+                        .fold(0.0_f32, f32::max);
+                    let below_x = (rx + (Creative::WIDTH - tw) * 0.5).max(4.0);
+                    let below_y = (ry + Creative::HEIGHT + 6.0).min((batch.height - 20.0).max(4.0));
+                    self.tooltip(batch, &joined, below_x, below_y);
+                }
+            }
         }
     }
     pub(super) fn creative_trash_hovered(batch: &HudBatch, cursor: (f32, f32)) -> bool {
@@ -705,8 +1294,235 @@ impl Game<'_> {
             return;
         };
         let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+        #[cfg(target_os = "android")]
+        let split_on = self.creative_split_fit(batch.width);
+        #[cfg(target_os = "android")]
+        CREATIVE_SHIFT.with(|c| c.set(if split_on { Self::creative_split_shift(batch.width) } else { 0.0 }));
+        #[cfg(not(target_os = "android"))]
+        let split_on = false;
         let (ox, oy) = Self::creative_origin(&batch);
         let (cx, cy) = cursor;
+        #[cfg(target_os = "android")]
+        if split_on && !self.creative_inventory_open() {
+            let (cx_mid, cy_mid) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
+            let rx = cx_mid + Self::creative_split_shift(batch.width);
+            let ry = cy_mid;
+            let in_box = |sx: f32, sy: f32, w: f32, h: f32| {
+                cx >= sx && cx < sx + w && cy >= sy && cy < sy + h
+            };
+
+            // 1. Right panel (`tab_inventory` 195x136): fully interactive!
+            if in_box(rx, ry, Creative::WIDTH, Creative::HEIGHT) {
+                self.inv_clicks.skip_release();
+                // Destroy Item red X at exact TRASH_POSITION = (173.0, 112.0).
+                if in_box(rx + Creative::TRASH_POSITION.0 - 1.0, ry + Creative::TRASH_POSITION.1 - 1.0, 18.0, 18.0) {
+                    if self.has_shift_down() {
+                        let before = self.player_equipment();
+                        self.inventory.fill(None);
+                        self.armor.fill(None);
+                        self.offhand = None;
+                        self.equipment = Default::default();
+                        self.craft_grid[..4].fill(None);
+                        self.player_equipment_changed(&before);
+                        self.apply_equipment();
+                    } else {
+                        self.carried = None;
+                    }
+                    if self.remote.is_some() {
+                        self.send_creative_slots();
+                    }
+                    self.audio.play_button_click();
+                    return;
+                }
+                // Interactive 2x2 crafting grid (100..103).
+                let craft_in: [(usize, f32, f32); 4] = [
+                    (0, 129.0, 5.0),
+                    (1, 147.0, 5.0),
+                    (2, 129.0, 23.0),
+                    (3, 147.0, 23.0),
+                ];
+                for (ci, dx, dy) in craft_in {
+                    if in_box(rx + dx - 1.0, ry + dy - 1.0, 18.0, 18.0) {
+                        let carried_max = self.carried.as_ref().map(|c| {
+                            horizon_client::menu::item_max_stack(
+                                Some(&self.loop_context),
+                                self.items(),
+                                c,
+                            )
+                            .max(1)
+                        });
+                        if right && let Some(c) = self.carried.as_mut() {
+                            let max_stack = carried_max.unwrap_or(1);
+                            if self.craft_grid[ci].is_none() {
+                                let mut one = c.clone();
+                                one.count = 1;
+                                self.craft_grid[ci] = Some(one);
+                                if c.count > 1 { c.count -= 1; } else { self.carried = None; }
+                            } else if let Some(slot_s) = self.craft_grid[ci].as_mut()
+                                && slot_s.item == c.item
+                                && slot_s.count < max_stack
+                            {
+                                slot_s.count += 1;
+                                if c.count > 1 { c.count -= 1; } else { self.carried = None; }
+                            } else {
+                                std::mem::swap(&mut self.craft_grid[ci], &mut self.carried);
+                            }
+                        } else {
+                            std::mem::swap(&mut self.craft_grid[ci], &mut self.carried);
+                        }
+                        self.audio.play_button_click();
+                        return;
+                    }
+                }
+                // Interactive crafting result slot (200 at (173, 14)).
+                if in_box(rx + 172.0, ry + 13.0, 18.0, 18.0) {
+                    if let Some(result) = self.craft_result() {
+                        let max_stack = horizon_client::menu::item_max_stack(
+                            Some(&self.loop_context),
+                            self.items(),
+                            &result,
+                        )
+                        .max(1);
+                        let can_take = match &self.carried {
+                            None => true,
+                            Some(c) => c.item == result.item && c.count + result.count <= max_stack,
+                        };
+                        if can_take {
+                            match &mut self.carried {
+                                None => self.carried = Some(result),
+                                Some(c) => c.count += result.count,
+                            }
+                            for g in &mut self.craft_grid[..4] {
+                                if let Some(st) = g.as_mut() {
+                                    if st.count > 1 {
+                                        st.count -= 1;
+                                    } else {
+                                        *g = None;
+                                    }
+                                }
+                            }
+                            if self.remote.is_some() {
+                                self.send_creative_slots();
+                            }
+                            self.audio.play_button_click();
+                        }
+                    }
+                    return;
+                }
+                // Armor (560..564), Offhand (564), 27 Main Inventory (9..36), and 9 Hotbar (0..9).
+                for slot in Creative::inventory_slots() {
+                    let Some((dx, dy)) = Creative::inventory_slot_position(slot) else {
+                        continue;
+                    };
+                    if !in_box(rx + dx - 1.0, ry + dy - 1.0, 18.0, 18.0) {
+                        continue;
+                    }
+                    if (560..564).contains(&slot)
+                        && let Some(ref c) = self.carried
+                        && !super::menu_clicks::armor_slot_accepts(self.items(), c, slot)
+                    {
+                        return;
+                    }
+                    let carried_max = self.carried.as_ref().map(|c| {
+                        horizon_client::menu::item_max_stack(
+                            Some(&self.loop_context),
+                            self.items(),
+                            c,
+                        )
+                        .max(1)
+                    });
+                    let before = (slot >= 560).then(|| self.player_equipment());
+                    let target = match slot {
+                        560..564 => &mut self.armor[slot - 560],
+                        564 => &mut self.offhand,
+                        0..36 => &mut self.inventory[slot],
+                        _ => continue,
+                    };
+                    if right && let Some(c) = self.carried.as_mut() {
+                        let max_stack = carried_max.unwrap_or(1);
+                        if target.is_none() {
+                            let mut one = c.clone();
+                            one.count = 1;
+                            *target = Some(one);
+                            if c.count > 1 { c.count -= 1; } else { self.carried = None; }
+                        } else if let Some(slot_s) = target.as_mut()
+                            && slot_s.item == c.item
+                            && slot_s.count < max_stack
+                        {
+                            slot_s.count += 1;
+                            if c.count > 1 { c.count -= 1; } else { self.carried = None; }
+                        } else {
+                            std::mem::swap(target, &mut self.carried);
+                        }
+                    } else if right && self.carried.is_none() && let Some(st) = target.as_mut() {
+                        let half = (st.count + 1) / 2;
+                        let mut take = st.clone();
+                        take.count = half;
+                        if st.count > half {
+                            st.count -= half;
+                        } else {
+                            *target = None;
+                        }
+                        self.carried = Some(take);
+                    } else {
+                        std::mem::swap(target, &mut self.carried);
+                    }
+                    if let Some(before) = before {
+                        self.player_equipment_changed(&before);
+                        self.apply_equipment();
+                    }
+                    if self.remote.is_some() {
+                        self.send_creative_slots();
+                    }
+                    return;
+                }
+                return;
+            }
+
+            // 2. Left panel 6th catalog row (replaces duplicate hotbar row).
+            if in_box(ox + 8.0, oy + 107.0, 9.0 * 18.0, 18.0) {
+                self.inv_clicks.skip_release();
+                let col = ((cx - (ox + 9.0)) / 18.0).floor().clamp(0.0, 8.0) as usize;
+                let row_idx = self.creative_screen.first_row(&self.pack.names) + 5;
+                let items = self.creative_screen.items(&self.pack.names);
+                if let Some(picked) = items.get(row_idx * 9 + col) {
+                    let max_stack = horizon_client::menu::item_max_stack(
+                        Some(&self.loop_context),
+                        self.items(),
+                        picked,
+                    )
+                    .max(1);
+                    if let Some(c) = self.carried.as_mut() {
+                        if c.item == picked.item {
+                            if !right && c.count < max_stack {
+                                c.count = (c.count + 1).min(max_stack);
+                            } else if right {
+                                if c.count > 1 { c.count -= 1; } else { self.carried = None; }
+                            }
+                        } else {
+                            self.carried = None;
+                        }
+                    } else {
+                        let mut st = picked.clone();
+                        st.count = if !right && self.android_touch_controls.settings.creative_one_tap_stack {
+                            max_stack
+                        } else {
+                            1
+                        };
+                        self.carried = Some(st);
+                    }
+                } else if self.carried.is_some() {
+                    if right {
+                        if let Some(c) = self.carried.as_mut() {
+                            if c.count > 1 { c.count -= 1; } else { self.carried = None; }
+                        }
+                    } else {
+                        self.carried = None;
+                    }
+                }
+                return;
+            }
+        }
         // NeoForge's page buttons, when mods add tabs.
         if let Some(step) =
             Self::creative_page_button(ox, oy, (cx, cy), self.creative_screen.pages())
@@ -735,6 +1551,8 @@ impl Game<'_> {
         });
         if let Some(i) = clicked {
             select_creative_tab(&mut self.creative_screen, &mut self.inv_clicks, i);
+            #[cfg(target_os = "android")]
+            Self::android_creative_clear_selection();
             self.build_screen();
             self.refresh_saved_hotbars();
             self.inv_drag = None;

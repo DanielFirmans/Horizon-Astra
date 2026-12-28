@@ -131,7 +131,7 @@ pub struct Layer {
     pub worn: Option<mod_api::EquipmentRenderSlot>,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// What the mods' `render_worn_equipment` left of the worn and held items of the entity
     /// being drawn on this thread ([`EquipmentScope`]); everything shown outside one.
     static SHOWN_EQUIPMENT: std::cell::Cell<mod_api::EquipmentRender> =
@@ -160,7 +160,7 @@ pub fn shown_equipment() -> mod_api::EquipmentRender {
     SHOWN_EQUIPMENT.get()
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The tint a mod's `render_living_pre` gave the model of the entity being drawn on this
     /// thread ([`ModelTintScope`]), as `body_color` packs colours; white outside one.
     static MODEL_TINT: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
@@ -211,7 +211,7 @@ struct AcceptedBody {
     poses: anim::PooledPoses,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Active `LoopContext` and optional entity-id override for `living_model_posed` hooks fired
     /// while posing living models on this thread ([`ModelPosedScope`]).
     static MODEL_POSED_SCOPE: std::cell::RefCell<Option<ModelPosedContext>> =
@@ -2177,7 +2177,7 @@ pub fn packs(data: &MobData) -> RenderPacks<'_> {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static LAYER_POOL: std::cell::RefCell<Vec<Vec<Layer>>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Standalone dynamic GPU texture handle for the player/mannequin body currently being
     /// rendered, set by [`with_dynamic_skin`].

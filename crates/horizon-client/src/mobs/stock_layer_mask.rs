@@ -202,7 +202,7 @@ pub fn stock_layer_name(layer: StockLayer) -> String {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static HIDDEN_STOCK: Cell<StockLayerMask> = const { Cell::new(StockLayerMask::EMPTY) };
 }
 

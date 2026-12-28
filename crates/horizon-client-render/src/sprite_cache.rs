@@ -71,8 +71,13 @@ impl SpriteCache {
         let fingerprint = root
             .block_source()
             .fingerprint_under("assets", &["textures"])?;
-        fs::create_dir_all(root.cache()).ok()?;
-        let path = root.cache().join(FILE);
+        #[cfg(target_os = "android")]
+        let dir = crate::android_runtime::cache_dir()
+            .unwrap_or_else(|| root.cache().to_path_buf());
+        #[cfg(not(target_os = "android"))]
+        let dir = root.cache().to_path_buf();
+        fs::create_dir_all(&dir).ok()?;
+        let path = dir.join(FILE);
         let entries = read_cache(&path)
             .and_then(|bytes| parse(&bytes, fingerprint))
             .unwrap_or_default();

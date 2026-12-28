@@ -130,7 +130,7 @@ impl TryIntoEngine<()> for DamageContainer {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-thread_local! { pub static CONVERSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+horizon_core::horizon_tls! { pub static CONVERSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 #[cfg(test)]
 mod tests {

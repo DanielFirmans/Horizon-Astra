@@ -115,7 +115,7 @@ pub mod strike {
         stack: Option<(ItemStack, ItemStack)>,
     }
 
-    thread_local! {
+    horizon_core::horizon_tls! {
         static KEPT: RefCell<Kept> = const { RefCell::new(Kept { active: false, stack: None }) };
     }
 
@@ -185,7 +185,7 @@ pub mod combat {
     /// new for every load), and the view's components.
     type Kept = (u64, Option<Arc<horizon_items::item_data::StackData>>);
 
-    thread_local! {
+    horizon_core::horizon_tls! {
         static KEPT: RefCell<StackMemo<Kept>> = const { RefCell::new(StackMemo::new()) };
     }
 

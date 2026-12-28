@@ -61,7 +61,7 @@ impl Slots {
 
 // The key is host-local authority only; no engine pointer is sent to a guest.
 type DecisionKey = (usize, usize);
-thread_local! {
+horizon_core::horizon_tls! {
     static DECISIONS: std::cell::RefCell<std::collections::HashMap<DecisionKey,std::rc::Rc<crate::boundary::Prepared<'static>>>> = std::cell::RefCell::default();
 }
 pub(crate) fn lookup(

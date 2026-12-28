@@ -218,9 +218,9 @@ impl ModuleCache {
         if let Some(module) = self.load_cached(engine, &path) {
             return Ok((module, Source::Cached));
         }
-        #[cfg(not(unix))]
+        #[cfg(any(not(unix), target_os = "android"))]
         let _ = child;
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "android")))]
         if let Some((command, timeout)) = child {
             let result =
                 crate::compile_child::run(self, bytes, &Self::key(engine, bytes), command, timeout);

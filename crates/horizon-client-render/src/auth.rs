@@ -123,14 +123,29 @@ impl AuthSession {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 static CURRENT: OnceLock<Arc<AuthSession>> = OnceLock::new();
+#[cfg(target_os = "android")]
+static CURRENT: std::sync::RwLock<Option<Arc<AuthSession>>> = std::sync::RwLock::new(None);
 
-/// The account this game was started with (set once at start).
+/// The account this game was started with (set once at start on desktop;
+/// replaceable on Android where launcher and game share one process).
 pub fn set_current(session: AuthSession) {
+    #[cfg(not(target_os = "android"))]
     let _ = CURRENT.set(Arc::new(session));
+    #[cfg(target_os = "android")]
+    {
+        *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(session));
+    }
 }
 pub fn current() -> Option<Arc<AuthSession>> {
-    CURRENT.get().cloned()
+    #[cfg(not(target_os = "android"))]
+    return CURRENT.get().cloned();
+    #[cfg(target_os = "android")]
+    return CURRENT
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
 }
 
 /// The longest wait a `Retry-After` header may ask for: enough for the
@@ -295,7 +310,7 @@ const POOL_LIFE: Duration = Duration::from_secs(60);
 /// The shared agent, so connections (and their TLS handshakes) are reused.
 pub(crate) fn agent() -> ureq::Agent {
     static AGENT: Mutex<Option<(ureq::Agent, Instant)>> = Mutex::new(None);
-    let mut shared = AGENT.lock().unwrap();
+    let mut shared = AGENT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((agent, made)) = shared.as_ref()
         && made.elapsed() < POOL_LIFE
     {
@@ -353,7 +368,7 @@ pub fn discovery_overridden() -> bool {
 /// The discovery document, fetched once per game (a failure is retried next time).
 pub(crate) fn discovery() -> Result<Arc<serde_json::Value>, JoinError> {
     static CACHE: Mutex<Option<Arc<serde_json::Value>>> = Mutex::new(None);
-    if let Some(d) = CACHE.lock().unwrap().clone() {
+    if let Some(d) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return Ok(d);
     }
     let doc: serde_json::Value = agent()
@@ -365,7 +380,7 @@ pub(crate) fn discovery() -> Result<Arc<serde_json::Value>, JoinError> {
         .and_then(|t| serde_json::from_str(&t).ok())
         .ok_or(JoinError::Unavailable)?;
     let doc = Arc::new(doc);
-    *CACHE.lock().unwrap() = Some(doc.clone());
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some(doc.clone());
     Ok(doc)
 }
 
@@ -627,7 +642,7 @@ pub fn prepare_chat_keys(now: bool) {
 /// Prepare keys for this player, independently of the other local accounts.
 pub fn prepare_chat_keys_for(session: Arc<AuthSession>, now: bool) {
     let uuid = session.uuid;
-    let mut accounts = CHAT_KEYS.lock().unwrap();
+    let mut accounts = CHAT_KEYS.lock().unwrap_or_else(|e| e.into_inner());
     let keys = accounts.entry(uuid).or_default();
     let instant = std::time::Instant::now();
     if keys.fetching || !now && keys.next_try.is_some_and(|t| instant < t) {
@@ -647,7 +662,7 @@ pub fn prepare_chat_keys_for(session: Arc<AuthSession>, now: bool) {
         .name("Profile key fetch".into())
         .spawn(move || {
             let result = fetch_chat_keys(&session);
-            let mut accounts = CHAT_KEYS.lock().unwrap();
+            let mut accounts = CHAT_KEYS.lock().unwrap_or_else(|e| e.into_inner());
             let keys = accounts.entry(uuid).or_default();
             keys.fetching = false;
             match result {
@@ -656,7 +671,12 @@ pub fn prepare_chat_keys_for(session: Arc<AuthSession>, now: bool) {
             }
         });
     if spawned.is_err() {
-        CHAT_KEYS.lock().unwrap().entry(uuid).or_default().fetching = false;
+        CHAT_KEYS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(uuid)
+            .or_default()
+            .fetching = false;
     }
 }
 
@@ -669,7 +689,7 @@ pub fn chat_keys() -> Option<Arc<ChatKeyPair>> {
 pub fn chat_keys_for(uuid: u128) -> Option<Arc<ChatKeyPair>> {
     CHAT_KEYS
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .get(&uuid)?
         .current
         .clone()
@@ -678,7 +698,7 @@ pub fn chat_keys_for(uuid: u128) -> Option<Arc<ChatKeyPair>> {
 
 /// Replace or clear the cached chat key pair for `uuid` (used by tests).
 pub fn set_chat_keys_for(uuid: u128, pair: Option<Arc<ChatKeyPair>>) {
-    let mut accounts = CHAT_KEYS.lock().unwrap();
+    let mut accounts = CHAT_KEYS.lock().unwrap_or_else(|e| e.into_inner());
     match pair {
         Some(pair) => {
             accounts.entry(uuid).or_default().current = Some(pair);
@@ -1217,5 +1237,12 @@ mod tests {
             Some("https://s/join")
         );
         assert_eq!(endpoint(&doc, "session", "verify"), None);
+    }
+}
+
+pub fn clear_current() {
+    #[cfg(target_os = "android")]
+    {
+        *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }

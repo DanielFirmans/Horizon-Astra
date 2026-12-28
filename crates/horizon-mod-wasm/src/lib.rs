@@ -627,9 +627,17 @@ pub fn load_installed(
                 &game_dir.join(horizon_mod_package::mod_list::DIR),
             ))
             .chain(std::env::current_exe().ok().into_iter().flat_map(|exe| {
-                horizon_mod_package::find(
-                    &exe.with_file_name(horizon_mod_package::mod_list::NATIVE_DIR),
-                )
+                #[cfg(target_os = "android")]
+                {
+                    let _ = exe;
+                    Vec::new()
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    horizon_mod_package::find(
+                        &exe.with_file_name(horizon_mod_package::mod_list::NATIVE_DIR),
+                    )
+                }
             }))
             .chain(dev.iter().cloned())
             .filter_map(|path| match reads.get(&path) {
@@ -689,9 +697,22 @@ pub fn load_installed(
             ..Loaded::default()
         },
         Ok(_) => {
-            let std = std::env::current_exe()
-                .ok()
-                .and_then(|exe| std::fs::read(exe.with_file_name("horizon-wasm-std.wasm")).ok());
+            let std = std::env::var_os("HORIZON_WASM_STD")
+                .filter(|p| !p.is_empty())
+                .and_then(|p| std::fs::read(p).ok())
+                .or_else(|| std::fs::read(game_dir.join("horizon-wasm-std.wasm")).ok())
+                .or_else(|| {
+                    #[cfg(target_os = "android")]
+                    {
+                        None
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        std::env::current_exe()
+                            .ok()
+                            .and_then(|exe| std::fs::read(exe.with_file_name("horizon-wasm-std.wasm")).ok())
+                    }
+                });
             load_available_std(
                 std.as_deref(),
                 packages,

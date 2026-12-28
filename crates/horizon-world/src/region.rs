@@ -33,7 +33,7 @@ const REMOVALS_BEFORE_LISTING: u32 = 16;
 /// Chunk size for a positioned payload read below.
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Decompression storage retained by each region-reading worker.
     static NBT_DECODE_BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// Initialized scratch a positioned payload read copies through, reused across reads on

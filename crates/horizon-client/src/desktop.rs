@@ -42,6 +42,39 @@ pub fn opener(path: &Path) -> io::Result<Opener> {
 
 /// Opens `path` without waiting for its handler.
 pub fn open_path(path: &Path) -> io::Result<()> {
+    #[cfg(target_os = "android")]
+    {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let doc_id = match name {
+            "mods" => "mods",
+            "resourcepacks" => "resourcepacks",
+            "shaderpacks" => "shaderpacks",
+            "screenshots" => "screenshots",
+            "saves" | "backups" | "datapacks" => "saves",
+            "logs" | "crash-reports" | "reports" => "reports",
+            _ => {
+                let s = path.to_string_lossy();
+                if s.contains("/saves/") {
+                    "saves"
+                } else if s.contains("/mods") {
+                    "mods"
+                } else if s.contains("/resourcepacks") {
+                    "resourcepacks"
+                } else if s.contains("/shaderpacks") {
+                    "shaderpacks"
+                } else if s.contains("/screenshots") {
+                    "screenshots"
+                } else if s.contains("/reports") || s.contains("/logs") {
+                    "reports"
+                } else {
+                    "root"
+                }
+            }
+        };
+        if horizon_client_render::android_runtime::open_documents(doc_id) {
+            return Ok(());
+        }
+    }
     match opener(path)? {
         // ShellExecuteExW with the default verb: `open` only takes its folder shortcut
         // (SHOpenFolderAndSelectItems) for a path that is a directory, never for a URI.
@@ -67,9 +100,19 @@ pub fn open_uri(uri: &str) -> io::Result<()> {
             "only http and https URIs can be opened",
         ));
     }
+    #[cfg(target_os = "android")]
+    {
+        if horizon_client_render::android_runtime::open_url(uri) {
+            return Ok(());
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Android could not open URI",
+        ));
+    }
     #[cfg(windows)]
     return open::that_detached(uri);
-    #[cfg(not(windows))]
+    #[cfg(all(not(windows), not(target_os = "android")))]
     spawn(
         if cfg!(target_os = "macos") {
             "open"

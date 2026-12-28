@@ -68,7 +68,7 @@ pub fn tick_neighbours_and_on_place_game_thread() {
     mark_game_thread();
 }
 
-std::thread_local! {
+horizon_core::horizon_tls! {
     static TICK_STEP: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static TICK_WRITES: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
     static ON_PLACES: std::cell::RefCell<Vec<([i32; 3], bool)>> = const { std::cell::RefCell::new(Vec::new()) };

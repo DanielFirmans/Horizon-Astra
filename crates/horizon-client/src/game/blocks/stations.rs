@@ -12,7 +12,7 @@ mod draw;
 mod tooltip;
 use super::smithing_icons::smithing_slot_icons;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Nesting depth of tooltip mod callbacks on this thread; re-entrant `ItemResource::tooltip`
     /// queries fall back to base lines while non-zero.
     static IN_TOOLTIP_CALLBACK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };

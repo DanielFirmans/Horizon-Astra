@@ -21,6 +21,7 @@ fn button_id(page: Page, act: &Act) -> Option<&'static str> {
             Page::Horizon => "horizon-settings",
             Page::Mods => "mods",
             Page::Credits => "credits-attribution",
+            Page::Diagnostics => "diagnostics",
             _ => return None,
         }),
         (Page::Main, Act::None) if !horizon_extras() => Some("telemetry-data"),

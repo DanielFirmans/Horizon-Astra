@@ -53,7 +53,7 @@ impl<'de> Deserialize<'de> for Row {
     }
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The strings the states being read share (`with_shared_strings`).
     static STRINGS: RefCell<Option<SharedStrings>> = const { RefCell::new(None) };
 }

@@ -537,7 +537,7 @@ const NESTED: &str = "#loot_table";
 /// The item id standing for an unexpanded `minecraft:tag` entry, which emits
 /// a stack of every item in the tag when chosen (`TagEntry`).
 const TAG: &str = "#tag";
-thread_local! {
+horizon_core::horizon_tls! {
     /// The nested tables rolling now, outermost first: a table never rolls
     /// inside itself (`LootContext.pushVisitedElement`).
     static NESTED_ROLLS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };

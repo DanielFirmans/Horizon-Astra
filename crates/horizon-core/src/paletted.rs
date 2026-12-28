@@ -175,7 +175,7 @@ const DENSE_VALUES: u32 = 1 << 16;
 /// slack up to the palette length, at one allocation per block of new
 /// distinct values. Bulk construction (`resize`, `build`) sizes exactly.
 const PALETTE_GROWTH_BLOCK: usize = 16;
-thread_local! {
+crate::horizon_tls! {
     /// `palette_ids`' table: 1 + the id of each value seen, 0 for the others.
     /// Only the entries of the palette being built are set, and they are
     /// cleared again before it returns.

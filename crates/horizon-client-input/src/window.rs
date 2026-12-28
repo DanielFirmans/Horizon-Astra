@@ -160,11 +160,34 @@ pub fn vsync_present_mode(supported: &[PresentMode], vsync: bool) -> Option<Pres
 /// tear-free Fifo rather than Immediate where Fifo is offered, and to
 /// vanilla's choice where a surface offers neither tear-free mode; other
 /// modes fall back to vanilla's choice when unavailable.
+fn android_chosen_present_mode(
+    supported: &[PresentMode],
+    vsync: bool,
+    setting: Option<PresentMode>,
+) -> Option<PresentMode> {
+    if vsync {
+        return [PresentMode::Fifo, PresentMode::Immediate]
+            .into_iter()
+            .find(|m| supported.contains(m));
+    }
+    if let Some(mode @ (PresentMode::Immediate | PresentMode::Fifo)) = setting
+        && supported.contains(&mode)
+    {
+        return Some(mode);
+    }
+    [PresentMode::Immediate, PresentMode::Fifo]
+        .into_iter()
+        .find(|m| supported.contains(m))
+}
+
 pub fn chosen_present_mode(
     supported: &[PresentMode],
     vsync: bool,
     setting: Option<PresentMode>,
 ) -> Option<PresentMode> {
+    if cfg!(target_os = "android") {
+        return android_chosen_present_mode(supported, vsync, setting);
+    }
     match setting {
         Some(PresentMode::Mailbox) if !vsync => [PresentMode::Mailbox, PresentMode::Fifo]
             .into_iter()

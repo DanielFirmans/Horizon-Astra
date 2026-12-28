@@ -1,7 +1,7 @@
 use super::*;
 use std::cell::Cell;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Set while `anvil_update` listeners are running so a listener calling
     /// `PlayerRef::anvil_update` cannot recurse without bound.
     static IN_ANVIL_UPDATE: Cell<bool> = const { Cell::new(false) };

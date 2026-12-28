@@ -21,6 +21,6 @@ pub fn connection_game_thread() {
     mark_game_thread();
 }
 
-std::thread_local! {
+horizon_core::horizon_tls! {
     static SIGNAL_READS: std::cell::RefCell<Vec<SignalRead>> = const { std::cell::RefCell::new(Vec::new()) };
 }

@@ -36,6 +36,24 @@ pub fn packs_dir() -> PathBuf {
 }
 /// `Blaze3D.openPath`: the desktop's handler on the folder (the default file manager).
 pub fn open_folder(dir: &Path) {
+    #[cfg(target_os = "android")]
+    {
+        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let doc_id = match name {
+            "mods" => "mods",
+            "resourcepacks" => "resourcepacks",
+            "shaderpacks" => "shaderpacks",
+            "screenshots" => "screenshots",
+            "datapacks" => "saves",
+            "saves" => "saves",
+            "skins" => "skins",
+            "logs" | "crash-reports" | "reports" => "reports",
+            _ => "root",
+        };
+        if horizon_client_render::android_runtime::open_documents(doc_id) {
+            return;
+        }
+    }
     if let Err(e) = horizon_client::desktop::open_path(dir) {
         log::warn!("Horizon: could not open {}: {e}", dir.display());
     }

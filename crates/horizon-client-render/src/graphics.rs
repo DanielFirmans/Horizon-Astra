@@ -1184,7 +1184,11 @@ impl Default for Graphics {
             lod_disk_cache_mib: LOD_DISK_CACHE_DEFAULT_MIB,
             cave_culling: true,
             gpu_culling: GpuCullingMode::Off,
-            entity_culling: EntityCullingMode::Off,
+            entity_culling: if cfg!(target_os = "android") {
+                EntityCullingMode::Asynchronous
+            } else {
+                EntityCullingMode::Off
+            },
             entity_culling_precheck: 64,
             particle_culling: ParticleCullingMode::Off,
             leaf_culling: LeafCullingMode::Off,
@@ -1199,7 +1203,11 @@ impl Default for Graphics {
             cache_banners: true,
             cache_copper_golem_statues: true,
             chunk_updates: 0,
-            upload_budget_kib: 0,
+            upload_budget_kib: if cfg!(target_os = "android") {
+                4096
+            } else {
+                0
+            },
             texture_budget_mib: 0,
             pbr_budget_mib: 0,
             sky: true,

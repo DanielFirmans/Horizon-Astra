@@ -4,6 +4,6 @@ pub fn take_harvest_reads() -> Vec<bool> {
     HARVEST_READS.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
-std::thread_local! {
+horizon_core::horizon_tls! {
     static POT_READS: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
 }

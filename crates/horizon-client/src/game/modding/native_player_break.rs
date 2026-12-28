@@ -14,7 +14,7 @@ use std::cell::Cell;
 /// the server.
 const MAX_NESTED_BREAKS: u32 = 8;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// The player breaks now inside one another on this thread.
     static NESTED_BREAKS: Cell<u32> = const { Cell::new(0) };
 }

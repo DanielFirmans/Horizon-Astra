@@ -39,7 +39,7 @@ struct Scratch {
     records: Vec<[u32; 2]>,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static SCRATCH: RefCell<Scratch> = const {
         RefCell::new(Scratch {
             materials: Palette::new(),

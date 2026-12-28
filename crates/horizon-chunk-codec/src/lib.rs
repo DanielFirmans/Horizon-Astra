@@ -39,7 +39,7 @@ pub fn is_native_record(record: &[u8]) -> bool {
     )
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static ZSTD_ENCODER: RefCell<CompressContext> = RefCell::new(
         CompressContext::new(DEFAULT_ZSTD_LEVEL).expect("valid default zstd level")
     );

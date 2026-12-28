@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-thread_local! {
+horizon_core::horizon_tls! {
     /// Each enchantment id the game has handed a mod, parsed once (`None`
     /// for one the API can't name). The registry bounds it.
     static IDS: RefCell<HashMap<Arc<str>, Option<Identifier>>> = RefCell::default();

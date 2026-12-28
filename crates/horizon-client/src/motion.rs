@@ -1894,6 +1894,7 @@ impl MotionWorld<'_, '_, '_> {
         // The base tick (fluids, swimming) precedes LocalPlayer.aiStep.
         self.player.health.advance_clock();
         self.fluid_base_tick()?;
+        self.player.shift_key_down = keys.shift;
         self.update_local_crouching()?;
         let mut keys = keys;
         // LocalPlayer.aiStep: a pending auto-jump presses jump for this tick
@@ -1905,7 +1906,6 @@ impl MotionWorld<'_, '_, '_> {
         }
         let in_water = self.touching_swimmable_fluid();
         sprint(self, keys, in_water)?;
-        self.player.shift_key_down = keys.shift;
         let direction = keys.direction();
         self.player.move_vector = direction;
         let sneak = if direction[0] * direction[0] + direction[1] * direction[1] != 0.0

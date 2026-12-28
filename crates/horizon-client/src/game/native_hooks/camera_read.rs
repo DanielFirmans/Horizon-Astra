@@ -1,6 +1,6 @@
 use super::*;
 
-thread_local! {
+horizon_core::horizon_tls! {
     static PROJECT_VIEW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 pub(in crate::game) struct ProjectionFrame(usize);

@@ -99,7 +99,7 @@ pub(crate) fn mark(stack: &Stack) -> Cow<'_, Stack> {
     Cow::Owned(marked)
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static RESTORING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -186,7 +186,7 @@ pub(crate) fn cost_name(item: i32) -> Option<(i32, Component)> {
     Some((ITEM_NAME, Component::Text(name(key, english))))
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static EXACT: Cell<bool> = const { Cell::new(false) };
 }
 

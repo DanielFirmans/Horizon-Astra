@@ -13,7 +13,7 @@ use horizon_core::{
 };
 use std::{io, sync::OnceLock};
 
-thread_local! {
+horizon_core::horizon_tls! {
     static ICICLE_AS_DRIPSTONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

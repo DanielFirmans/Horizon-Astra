@@ -63,7 +63,7 @@ struct Discovery {
     registration: *const CapabilityPart<BlockProviderOf>,
 }
 
-thread_local! {
+horizon_core::horizon_tls! {
     static ACTIVE: RefCell<Vec<Discovery>> = const { RefCell::new(Vec::new()) };
 }
 

@@ -1927,7 +1927,7 @@ fn value(item: Item, s: &Settings, out: &EffectiveOutput) -> (String, Value) {
     };
     (name, value)
 }
-thread_local! {
+horizon_core::horizon_tls! {
     /// What a fresh `options.txt` and `horizon-graphics.txt` have, for the strip to say.
     static DEFAULTS: Settings = Settings::default();
 }

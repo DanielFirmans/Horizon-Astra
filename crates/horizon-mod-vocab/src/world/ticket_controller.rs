@@ -160,7 +160,7 @@ impl TicketController {
 }
 
 #[cfg(any(test, feature = "testing"))]
-thread_local! {
+horizon_core::horizon_tls! {
     /// The controllers a test's mods registered (`testing::with_dispatch`), in place of the
     /// process-wide table.
     pub(crate) static TEST_CONTROLLERS: std::cell::Cell<Option<&'static [ControllerInfo]>> =

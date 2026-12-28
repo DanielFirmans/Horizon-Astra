@@ -53,7 +53,7 @@ fn string(s: &str) -> Tag {
 /// compound being built does not allocate a `JavaString` only to drop it.
 /// The buffer is borrowed only for the call: never nest these helpers.
 fn with_key_scratch<R>(key: &str, f: impl FnOnce(&JavaString) -> R) -> R {
-    thread_local! {
+    horizon_core::horizon_tls! {
         static KEY_SCRATCH: std::cell::RefCell<JavaString> = const {
             std::cell::RefCell::new(JavaString(Vec::new()))
         };
