@@ -550,7 +550,9 @@ impl Game<'_> {
         }
         if !inv_walk && state.held(Button::North) {
             self.android_release_pad_inputs();
-            let _ = self.open_inventory();
+            if self.open_inventory() {
+                self.audio.play_button_click();
+            }
             return;
         }
         if !inv_walk && state.held(Button::Start) {
@@ -1917,6 +1919,27 @@ impl Game<'_> {
                         self.android_touch_held.creative_gesture_half = false;
                         return true;
                     }
+                    // Fix 2: tapping empty catalog grid area while a player item is selected deletes that item (Starling parity).
+                    if self.android_creative_on_catalog_grid(&scratch, p_gui)
+                        && let Some(prev) = self.android_touch_held.creative_selected_right.take()
+                    {
+                        self.android_touch_held.creative_selected_right_half = false;
+                        if prev != 200 {
+                            let before = (prev >= 560).then(|| self.player_equipment());
+                            if let Some(s) = get_right_slot_mut(self, prev) {
+                                *s = None;
+                            }
+                            if let Some(before) = before {
+                                self.player_equipment_changed(&before);
+                                self.apply_equipment();
+                            }
+                            if self.remote.is_some() {
+                                self.send_creative_slots();
+                            }
+                        }
+                        self.audio.play_button_click();
+                        return true;
+                    }
                     if self.android_creative_on_right_panel(&scratch, p_gui) {
                         if near_right_trash(p_gui) {
                             if self.android_touch_controls.inventory_shift {
@@ -2004,6 +2027,48 @@ impl Game<'_> {
                                 self.android_touch_held.creative_gesture_half = false;
                                 return true;
                             }
+                        }
+                    } else if !self.android_creative_on_left_panel(&scratch, p_gui) {
+                        // Fix 1: tapping outside both Split Creative panels throws the selected player item into the world.
+                        if self.carried.is_some() {
+                            self.click_open_inventory(None, 0, horizon_client::menu::Input::Pickup);
+                            if self.remote.is_some() {
+                                self.send_creative_slots();
+                            }
+                            self.audio.play_button_click();
+                            return true;
+                        }
+                        if let Some(prev) = self.android_touch_held.creative_selected_right.take() {
+                            let half = std::mem::take(&mut self.android_touch_held.creative_selected_right_half);
+                            if prev != 200 {
+                                let before = (prev >= 560).then(|| self.player_equipment());
+                                let thrown = if let Some(s) = get_right_slot_mut(self, prev) {
+                                    if half && let Some(st) = s.as_mut() && st.count > 1 {
+                                        let take = st.count.div_ceil(2);
+                                        let mut out = st.clone();
+                                        out.count = take;
+                                        st.count -= take;
+                                        Some(out)
+                                    } else {
+                                        s.take()
+                                    }
+                                } else {
+                                    None
+                                };
+                                if let Some(before) = before {
+                                    self.player_equipment_changed(&before);
+                                    self.apply_equipment();
+                                }
+                                if let Some(st) = thrown {
+                                    self.carried = Some(st);
+                                    self.click_open_inventory(None, 0, horizon_client::menu::Input::Pickup);
+                                    if self.remote.is_some() {
+                                        self.send_creative_slots();
+                                    }
+                                    self.audio.play_button_click();
+                                }
+                            }
+                            return true;
                         }
                     }
                 }
@@ -2195,6 +2260,9 @@ impl Game<'_> {
                         let held_half_live = std::mem::take(&mut self.android_touch_held.creative_gesture_half);
                         let over_trash = near_right_trash(p_gui);
                         let on_catalog = self.android_creative_on_catalog_grid(&scratch, p_gui);
+                        let on_right_panel = self.android_creative_on_right_panel(&scratch, p_gui);
+                        let on_left_panel = on_catalog || self.android_creative_on_left_panel(&scratch, p_gui);
+                        let outside_panels = !on_right_panel && !on_left_panel;
                         if splitting {
                             let spread_slides = self.android_creative_split_commit();
                             if !spread_slides.is_empty() {
@@ -2223,6 +2291,25 @@ impl Game<'_> {
                         }
                         if !on_right {
                             if !lifted {
+                                // Fix 2: if a player inventory slot is selected, tapping the Creative catalog deletes it (Starling parity).
+                                if let Some(prev) = self.android_touch_held.creative_selected_right.take() {
+                                    self.android_touch_held.creative_selected_right_half = false;
+                                    if prev != 200 {
+                                        let before = (prev >= 560).then(|| self.player_equipment());
+                                        if let Some(s) = get_right_slot_mut(self, prev) {
+                                            *s = None;
+                                        }
+                                        if let Some(before) = before {
+                                            self.player_equipment_changed(&before);
+                                            self.apply_equipment();
+                                        }
+                                        if self.remote.is_some() {
+                                            self.send_creative_slots();
+                                        }
+                                    }
+                                    self.audio.play_button_click();
+                                    return true;
+                                }
                                 // Simple tap: toggle catalog selection (NO floating stack!).
                                 if let (Some(idx), Some(st)) = (slot_opt, item_opt) {
                                     if Self::android_creative_selected_slot() == Some(idx) {
@@ -2236,6 +2323,17 @@ impl Game<'_> {
                                 }
                             } else if over_trash || on_catalog {
                                 self.carried = None;
+                                Self::android_creative_clear_selection();
+                            } else if outside_panels {
+                                // Fix 1: dragging a catalog item outside both panels throws it into the world.
+                                if self.carried.is_some() {
+                                    self.click_open_inventory(None, 0, horizon_client::menu::Input::Pickup);
+                                    self.carried = None;
+                                    if self.remote.is_some() {
+                                        self.send_creative_slots();
+                                    }
+                                    self.audio.play_button_click();
+                                }
                                 Self::android_creative_clear_selection();
                             } else if let Some(rslot) = self.android_creative_right_slot_at(&scratch, p_gui)
                                 && rslot != 200
@@ -2283,6 +2381,17 @@ impl Game<'_> {
                             if over_trash || on_catalog {
                                 self.carried = None;
                                 self.audio.play_button_click();
+                                return true;
+                            }
+                            if outside_panels {
+                                // Fix 1: dragging a player item outside both Split Creative panels drops/throws it into the world.
+                                if self.carried.is_some() {
+                                    self.click_open_inventory(None, 0, horizon_client::menu::Input::Pickup);
+                                    if self.remote.is_some() {
+                                        self.send_creative_slots();
+                                    }
+                                    self.audio.play_button_click();
+                                }
                                 return true;
                             }
                             if let Some(rslot) = self.android_creative_right_slot_at(&scratch, p_gui)

@@ -343,6 +343,17 @@ impl Game<'_> {
             && p_gui[1] < ry + Creative::HEIGHT
     }
     #[cfg(target_os = "android")]
+    pub(super) fn android_creative_on_left_panel(&self, batch: &HudBatch, p_gui: [f32; 2]) -> bool {
+        if !self.creative_split_fit(batch.width) {
+            return false;
+        }
+        let (ox, oy) = Self::creative_split_origin(batch, false);
+        p_gui[0] >= ox
+            && p_gui[0] < ox + Creative::WIDTH
+            && p_gui[1] >= oy - 28.0
+            && p_gui[1] < oy + Creative::HEIGHT + 28.0
+    }
+    #[cfg(target_os = "android")]
     pub(super) fn android_creative_on_catalog_grid(&self, batch: &HudBatch, p_gui: [f32; 2]) -> bool {
         if !self.creative_split_fit(batch.width) {
             return false;
@@ -1741,6 +1752,7 @@ impl Game<'_> {
                 && cy < oy + ty + 32.0
         });
         if let Some(i) = clicked {
+            self.audio.play_button_click();
             select_creative_tab(&mut self.creative_screen, &mut self.inv_clicks, i);
             self.creative_screen.release();
             #[cfg(target_os = "android")]
