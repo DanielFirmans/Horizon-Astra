@@ -258,8 +258,7 @@ pub(super) async fn open_adapter(
     let features = if use_compat_profile {
         wgpu::Features::empty()
     } else if mobile {
-        timing::GpuTimer::features(adapter)
-            | oit::features(adapter)
+        oit::features(adapter)
             | cull::Cull::features(adapter)
             | (adapter.features()
                 & (wgpu::Features::INDIRECT_FIRST_INSTANCE

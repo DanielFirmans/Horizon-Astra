@@ -1437,10 +1437,11 @@ impl Game<'_> {
         }
 
         // Title Screen 3D Player standing directly on panorama + vanilla Customize... button (Starling geometry, no "Playing as...").
-        if self
-            .title
-            .as_ref()
-            .is_some_and(|t| matches!(t.mode, horizon_client::title::Mode::Main))
+        if self.screen == Screen::Playing
+            && self
+                .title
+                .as_ref()
+                .is_some_and(|t| matches!(t.mode, horizon_client::title::Mode::Main))
             && hud.width >= 360.0
         {
             use horizon_client::hud::rgba;
@@ -1646,10 +1647,11 @@ impl Game<'_> {
         let in_menu = self.pad_in_menu();
 
         // Title Screen Player Card "Customize..." button + 360-degree drag rotation on character box (Starling geometry).
-        if self
-            .title
-            .as_ref()
-            .is_some_and(|t| matches!(t.mode, horizon_client::title::Mode::Main))
+        if self.screen == Screen::Playing
+            && self
+                .title
+                .as_ref()
+                .is_some_and(|t| matches!(t.mode, horizon_client::title::Mode::Main))
             && gw >= 360.0
         {
             let (px0, py0, px1, py1, _size, bx, by, bw, bh) = Self::title_card_geo(gw, gh);

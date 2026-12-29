@@ -15,8 +15,8 @@ android {
         applicationId providers.gradleProperty('appId').getOrElse('horizon.astra.ell')
         minSdk providers.gradleProperty('minSdk').getOrElse('28').toInteger()
         targetSdk 35
-        versionCode providers.gradleProperty('devVersionCode').getOrElse('21').toInteger()
-        versionName '26.4.1-v21' + (providers.gradleProperty('devVersionCode').isPresent() ? '-dev.' + providers.gradleProperty('devBuild').get() : '')
+        versionCode providers.gradleProperty('devVersionCode').getOrElse('22').toInteger()
+        versionName '26.4.1-v22' + (providers.gradleProperty('devVersionCode').isPresent() ? '-dev.' + providers.gradleProperty('devBuild').get() : '')
         ndk { abiFilters providers.gradleProperty('abi').get() }
     }
     signingConfigs {
