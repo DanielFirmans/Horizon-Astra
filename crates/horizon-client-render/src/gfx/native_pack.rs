@@ -244,7 +244,10 @@ fn chosen_reflection_scale(
             _ => option.kind.number(value).map(|v| v as f32),
         }
     });
-    chosen.unwrap_or(r.scale.unwrap_or(0.5))
+    let scale = chosen.unwrap_or(r.scale.unwrap_or(0.5));
+    #[cfg(target_os = "android")]
+    let scale = scale.min(0.5);
+    scale
 }
 
 /// `[displacement]`'s cells: the value of its `cells_option`, if any.

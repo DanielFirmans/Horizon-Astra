@@ -1281,7 +1281,9 @@ impl NativeFrame {
         let shadow = self.shadow_camera.as_ref();
         let sky = (self.sun_path_rotation, self.moon_period);
         let mut inputs = frame_inputs(frame, size, self.lens, seconds, index, shadow, sky);
-        if let Some(s) = shadow.filter(|_| self.shadow_keepable && frame.shadow_cache) {
+        if let Some(s) = shadow.filter(|_| {
+            self.shadow_keepable && (frame.shadow_cache || cfg!(target_os = "android"))
+        }) {
             let moon = moon_angle(frame, self.moon_period);
             let light = super::pack_uniforms::native_light(frame, s, moon, true);
             inputs.light_direction = light.to_array();

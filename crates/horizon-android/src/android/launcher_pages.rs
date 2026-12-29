@@ -298,6 +298,7 @@ pub(super) enum Action {
     ConfirmExit,
     Next,
     Previous,
+    SetCatalogPageSize(usize),
     Profile,
     Logs,
     RecordPerformance,
@@ -2149,16 +2150,15 @@ impl Launcher {
             let is_horizon_paged = page == Page::Mods
                 || (page == Page::Shaders
                     && self.catalog.config.shader_source == crate::shader_catalog::Origin::Horizon);
+            let page_size = self.catalog.page_size();
             let total_horizon_items = bundled.len() + catalog_rows.len();
             let total_pages = if is_horizon_paged {
-                total_horizon_items
-                    .div_ceil(crate::catalog::CATALOG_PAGE_SIZE)
-                    .max(1)
+                total_horizon_items.div_ceil(page_size).max(1)
             } else {
                 1
             };
             if is_horizon_paged {
-                let max_offset = (total_pages - 1) * crate::catalog::CATALOG_PAGE_SIZE;
+                let max_offset = (total_pages - 1) * page_size;
                 if self.catalog.offset > max_offset {
                     self.catalog.offset = max_offset;
                 }
@@ -2169,9 +2169,9 @@ impl Launcher {
                 0
             };
             let page_end = if is_horizon_paged {
-                (page_start + crate::catalog::CATALOG_PAGE_SIZE).min(total_horizon_items)
+                (page_start + page_size).min(total_horizon_items)
             } else {
-                catalog_rows.len().min(crate::catalog::CATALOG_PAGE_SIZE)
+                catalog_rows.len().min(page_size)
             };
             let bundled_start = page_start.min(bundled.len());
             let bundled_end = page_end.min(bundled.len());
@@ -2433,11 +2433,11 @@ impl Launcher {
 
             ui.set_clip(None);
             let pager_y = h - 46.0;
-            let has_prev = self.catalog.offset >= crate::catalog::CATALOG_PAGE_SIZE;
+            let has_prev = self.catalog.offset >= page_size;
             let has_next = if is_horizon_paged {
-                self.catalog.offset + crate::catalog::CATALOG_PAGE_SIZE < total_horizon_items
+                self.catalog.offset + page_size < total_horizon_items
             } else {
-                self.catalog.results.len() >= crate::catalog::CATALOG_PAGE_SIZE
+                self.catalog.results.len() >= page_size
             };
             button(
                 &mut ui,
@@ -2455,7 +2455,30 @@ impl Launcher {
                 Action::Next,
                 has_next,
             );
-            let page_num = (self.catalog.offset / crate::catalog::CATALOG_PAGE_SIZE) + 1;
+            let size_btn_w = if content_w >= 460.0 { 40.0 } else { 34.0 };
+            let size_gap = if content_w >= 460.0 { 6.0 } else { 4.0 };
+            let size_group_w = 4.0 * size_btn_w + 3.0 * size_gap;
+            let size_group_x = (content_x + content_w - size_group_w).max(content_x + 230.0);
+            for (idx, (sz, label)) in [
+                (10usize, "10"),
+                (20usize, "20"),
+                (50usize, "50"),
+                (100usize, "100"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let bx = size_group_x + idx as f32 * (size_btn_w + size_gap);
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    [bx, pager_y, size_btn_w, 38.0],
+                    label,
+                    Action::SetCatalogPageSize(sz),
+                    page_size == sz,
+                );
+            }
+            let page_num = (self.catalog.offset / page_size) + 1;
             let page_info = if is_horizon_paged {
                 let shown_first = if total_horizon_items == 0 {
                     0
@@ -2466,22 +2489,21 @@ impl Launcher {
                     "Page {page_num} of {total_pages}  •  Showing {shown_first}–{page_end} of {total_horizon_items}"
                 )
             } else {
-                format!("Page {page_num}  •  {} per page", crate::catalog::CATALOG_PAGE_SIZE)
+                format!("Page {page_num}  •  {page_size} per page")
             };
-            let fitted_page_info = ui.fit_text(
-                Face::Medium,
-                12.5,
-                &page_info,
-                (content_w - 226.0).max(60.0),
-            );
-            ui.text(
-                Face::Medium,
-                12.5,
-                content_x + 222.0,
-                pager_y + 7.0,
-                my3_muted(),
-                &fitted_page_info,
-            );
+            let info_x = content_x + 230.0;
+            let info_max_w = (size_group_x - info_x - 10.0).max(40.0);
+            if size_group_x > info_x + 48.0 {
+                let fitted_page_info = ui.fit_text(Face::Medium, 12.5, &page_info, info_max_w);
+                ui.text(
+                    Face::Medium,
+                    12.5,
+                    info_x,
+                    pager_y + 10.0,
+                    my3_muted(),
+                    &fitted_page_info,
+                );
+            }
         } else if page == Page::Compiler {
             self.draw_compiler_page(&mut ui, content_x, content_w, h, compact, slide_y);
         } else if page == Page::Installed {
@@ -8005,20 +8027,40 @@ impl Launcher {
                                     .any(|(id, _, _)| *id == p.id))
                         })
                         .count();
+                    let page_size = self.catalog.page_size();
                     let total = bundled_count + cat_count;
-                    if self.catalog.offset + crate::catalog::CATALOG_PAGE_SIZE < total {
-                        self.catalog.offset += crate::catalog::CATALOG_PAGE_SIZE;
+                    if self.catalog.offset + page_size < total {
+                        self.catalog.offset += page_size;
                         self.catalog.scroll = 0.0;
                     }
-                } else if self.catalog.results.len() >= crate::catalog::CATALOG_PAGE_SIZE {
-                    self.catalog.offset += crate::catalog::CATALOG_PAGE_SIZE;
-                    self.catalog.scroll = 0.0;
-                    self.catalog.search(&self.home);
+                } else {
+                    let page_size = self.catalog.page_size();
+                    if self.catalog.results.len() >= page_size {
+                        self.catalog.offset += page_size;
+                        self.catalog.scroll = 0.0;
+                        self.catalog.search(&self.home);
+                    }
                 }
             }
             Some(Action::Previous) => {
-                if self.catalog.offset >= crate::catalog::CATALOG_PAGE_SIZE {
-                    self.catalog.offset -= crate::catalog::CATALOG_PAGE_SIZE;
+                let page_size = self.catalog.page_size();
+                if self.catalog.offset >= page_size {
+                    self.catalog.offset -= page_size;
+                    self.catalog.scroll = 0.0;
+                    let is_horizon_paged = self.catalog.page == Page::Mods
+                        || (self.catalog.page == Page::Shaders
+                            && self.catalog.config.shader_source
+                                == crate::shader_catalog::Origin::Horizon);
+                    if !is_horizon_paged {
+                        self.catalog.search(&self.home);
+                    }
+                }
+            }
+            Some(Action::SetCatalogPageSize(size)) => {
+                if matches!(size, 10 | 20 | 50 | 100) && self.catalog.page_size() != size {
+                    self.catalog.config.catalog_page_size = size;
+                    let _ = self.catalog.config.save(&self.home);
+                    self.catalog.offset = 0;
                     self.catalog.scroll = 0.0;
                     let is_horizon_paged = self.catalog.page == Page::Mods
                         || (self.catalog.page == Page::Shaders

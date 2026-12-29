@@ -11534,11 +11534,17 @@ impl Renderer {
                     looks: self.look_groups.as_ref(),
                 },
                 flat_frame,
-                cache: frame.shadow_cache.then(|| external::ShadowScene {
-                    revision: frame.shadow_scene_revision,
-                    meshes: (self.sections.insertions(), self.sections.removals()),
-                    camera: frame.camera.to_array().map(f64::to_bits),
-                    ticks: frame.ticks,
+                cache: (frame.shadow_cache || cfg!(target_os = "android")).then(|| {
+                    external::ShadowScene {
+                        revision: frame.shadow_scene_revision,
+                        meshes: (self.sections.insertions(), self.sections.removals()),
+                        camera: frame.camera.to_array().map(f64::to_bits),
+                        ticks: if cfg!(target_os = "android") {
+                            frame.ticks / 2
+                        } else {
+                            frame.ticks
+                        },
+                    }
                 }),
                 instances: &self.instances,
                 indirect: &self.indirect,

@@ -624,6 +624,9 @@ impl Game<'_> {
         self.standalone_geometry = standalone_geometry;
         self.instance_groups.borrow_mut().clear();
         self.forget_atlas_slots();
+        horizon_client::ui_theme::reset_atlas();
+        #[cfg(target_os = "android")]
+        crate::android_ui_theme::reset_atlas();
         self.skin_downloads
             .borrow_mut()
             .set_resource_root(self.pack.source.clone());

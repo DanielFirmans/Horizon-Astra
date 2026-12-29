@@ -441,6 +441,8 @@ impl Loading {
         self.gui = Some(gui);
         self.title_drawn = false;
         horizon_client::ui_theme::reset_atlas();
+        #[cfg(target_os = "android")]
+        crate::android_ui_theme::reset_atlas();
         self.apply_menu_settings();
         let Some(window) = self.window.clone() else {
             return;

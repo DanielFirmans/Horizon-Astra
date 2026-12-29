@@ -215,10 +215,17 @@ pub fn camera(settings: &Settings) -> Shadow {
 
 /// `settings` with the resolution `device` can make.
 pub fn fitted(device: &wgpu::Device, settings: &Settings) -> Settings {
+    let max_dim = device.limits().max_texture_dimension_2d;
+    #[cfg(target_os = "android")]
+    let (resolution, distance) = (
+        settings.resolution.min(1024).min(max_dim),
+        settings.distance.min(80.0),
+    );
+    #[cfg(not(target_os = "android"))]
+    let (resolution, distance) = (settings.resolution.min(max_dim), settings.distance);
     Settings {
-        resolution: settings
-            .resolution
-            .min(device.limits().max_texture_dimension_2d),
+        resolution,
+        distance,
         ..settings.clone()
     }
 }

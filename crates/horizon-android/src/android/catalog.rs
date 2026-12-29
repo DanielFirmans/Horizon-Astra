@@ -113,10 +113,32 @@ pub struct Config {
     pub max_fps_unlocked_v3: bool,
     #[serde(default)]
     pub theme: horizon_client::android_ui_theme::LauncherThemeConfig,
+    #[serde(default = "default_page_size")]
+    pub catalog_page_size: usize,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_page_size() -> usize {
+    CATALOG_PAGE_SIZE
+}
+
+fn shader_pack_matches(game: &Path, active: &str, file: &str) -> bool {
+    if active.is_empty() {
+        return false;
+    }
+    if active == file {
+        return true;
+    }
+    let dir = game.join("shaderpacks");
+    let (active_key, active_path) = horizon_client::shader_pack_list::resolve(&dir, active);
+    if active_path.file_name().and_then(|n| n.to_str()) == Some(file) {
+        return true;
+    }
+    let (file_key, _) = horizon_client::shader_pack_list::resolve(&dir, file);
+    !file_key.is_empty() && file_key == active_key
 }
 
 impl Default for Config {
@@ -158,6 +180,7 @@ impl Default for Config {
             max_fps_unlocked_v2: true,
             max_fps_unlocked_v3: true,
             theme: horizon_client::android_ui_theme::LauncherThemeConfig::default(),
+            catalog_page_size: CATALOG_PAGE_SIZE,
         }
     }
 }
@@ -890,7 +913,7 @@ impl Catalog {
                         settings.resource_packs.contains(&format!("file/{name}"))
                     }
                     crate::content_files::Kind::Shaders => {
-                        settings.horizon.shader_pack == name
+                        shader_pack_matches(&game, &settings.horizon.shader_pack, &name)
                     }
                     crate::content_files::Kind::Mods => name
                         .strip_suffix(".hmod")
@@ -1375,6 +1398,12 @@ impl Catalog {
             }
         }
     }
+    pub fn page_size(&self) -> usize {
+        match self.config.catalog_page_size {
+            10 | 20 | 50 | 100 => self.config.catalog_page_size,
+            _ => CATALOG_PAGE_SIZE,
+        }
+    }
     pub fn busy(&self) -> bool {
         self.worker.is_some()
     }
@@ -1433,6 +1462,8 @@ impl Catalog {
                     item.kind == crate::content_files::Kind::Shaders
                         && (item.file == format!("{}.hshader", project.id)
                             || item.file == format!("{}-1.0.0.hshader", project.id)
+                            || (item.file.starts_with(&format!("{}-", project.id))
+                                && item.file.ends_with(".hshader"))
                             || item.file == format!("{}.zip", project.slug))
                 }))
         {
@@ -1606,9 +1637,9 @@ impl Catalog {
                 }
             }
         }
-        // Prioritize visible slice of self.results [self.offset .. self.offset + CATALOG_PAGE_SIZE] first
+        // Prioritize visible slice of self.results [self.offset .. self.offset + page_size] first
         let start = self.offset.min(self.results.len());
-        let end = (start + CATALOG_PAGE_SIZE).min(self.results.len());
+        let end = (start + self.page_size()).min(self.results.len());
         for p in self.results[start..end]
             .iter()
             .chain(self.results[..start].iter())
@@ -2012,6 +2043,7 @@ impl Catalog {
         let Some((page, source, text, offset)) = self.searches.take_next() else {
             return;
         };
+        let page_size = self.page_size();
         let (tx, rx) = mpsc::channel();
         self.search_worker = Some(rx);
         std::thread::spawn(move || {
@@ -2024,15 +2056,15 @@ impl Catalog {
             query.everything = true;
             let result = if page == Page::Shaders && source == browser::SourceId::Modrinth {
                 query.offset = offset;
-                query.limit = CATALOG_PAGE_SIZE;
+                query.limit = page_size;
                 browser::modrinth::search_shader_packs(&query)
             } else if page == Page::Mods && source == browser::SourceId::Modrinth {
                 query.offset = offset;
-                query.limit = CATALOG_PAGE_SIZE;
+                query.limit = page_size;
                 browser::modrinth::Modrinth.search(&query)
             } else if page == Page::Packs {
                 query.offset = offset;
-                query.limit = CATALOG_PAGE_SIZE;
+                query.limit = page_size;
                 browser::modrinth::Modrinth.search(&query)
             } else if page == Page::Shaders {
                 query.offset = 0;
@@ -2411,21 +2443,21 @@ impl Catalog {
                     "Only an explicitly selected regular add-on file can be removed".into(),
                 );
             }
+            let path = game.join("options.txt");
+            let mut settings = horizon_client::settings::Settings::load(&path);
+            let was_active_shader = item.kind == crate::content_files::Kind::Shaders
+                && shader_pack_matches(&game, &settings.horizon.shader_pack, &item.file);
             std::fs::remove_file(target).map_err(|e| e.to_string())?;
             let relative = format!("{}/{}", item.kind.folder(), item.file);
             let mut installed = Installed::load(&game);
             installed.entries.retain(|e| e.file != relative);
             installed.save(&game)?;
-            let path = game.join("options.txt");
-            let mut settings = horizon_client::settings::Settings::load(&path);
             if item.kind == crate::content_files::Kind::Packs {
                 settings
                     .resource_packs
                     .retain(|p| p != &format!("file/{}", item.file));
             }
-            if item.kind == crate::content_files::Kind::Shaders
-                && settings.horizon.shader_pack == item.file
-            {
+            if was_active_shader {
                 settings.horizon.shader_pack.clear();
             }
             settings.save(&path);
