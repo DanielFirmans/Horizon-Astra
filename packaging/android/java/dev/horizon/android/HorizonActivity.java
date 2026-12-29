@@ -71,7 +71,6 @@ public final class HorizonActivity extends android.app.NativeActivity {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
         applyImmersiveSticky();
-        applyPerformanceMode(true);
         applyGameState(true);
         registerPlatformListeners();
         pushDisplayRotation();
@@ -209,7 +208,6 @@ public final class HorizonActivity extends android.app.NativeActivity {
     @Override protected void onResume() {
         super.onResume();
         applyImmersiveSticky();
-        applyPerformanceMode(true);
         applyGameState(!firstFrameShown);
         pushDisplayRotation();
         notifyInputDevicesChanged();
@@ -249,7 +247,6 @@ public final class HorizonActivity extends android.app.NativeActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             applyImmersiveSticky();
-            applyPerformanceMode(true);
             pushDisplayRotation();
             applyHighRefreshRate(this, preferredRefreshHz);
         }
@@ -416,7 +413,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
     }
 
     private static void applySurfaceFrameRate(android.view.SurfaceHolder holder, float targetRate) {
-        if (holder == null || targetRate <= 0.0f || android.os.Build.VERSION.SDK_INT < 30) return;
+        if (holder == null || targetRate < 0.0f || android.os.Build.VERSION.SDK_INT < 30) return;
         try {
             android.view.Surface surface = holder.getSurface();
             if (surface == null || !surface.isValid()) return;
@@ -443,35 +440,40 @@ public final class HorizonActivity extends android.app.NativeActivity {
                 try {
                     android.view.Window window = activity.getWindow();
                     if (window == null) return;
-                    android.view.Display display = null;
-                    if (activity instanceof HorizonActivity) {
-                        display = ((HorizonActivity) activity).resolveDisplay();
-                    }
-                    if (display == null) {
-                        display = window.getWindowManager().getDefaultDisplay();
-                    }
-                    if (display == null) return;
-                    android.view.Display.Mode current = display.getMode();
-                    android.view.Display.Mode[] modes = display.getSupportedModes();
-                    android.view.Display.Mode best = current;
-                    for (android.view.Display.Mode m : modes) {
-                        if (current != null && (m.getPhysicalWidth() != current.getPhysicalWidth()
-                                || m.getPhysicalHeight() != current.getPhysicalHeight())) {
-                            continue;
-                        }
-                        if (preferredHz > 0 && Math.abs(m.getRefreshRate() - preferredHz) < 1.5f) {
-                            best = m;
-                            break;
-                        }
-                    }
                     android.view.WindowManager.LayoutParams lp = window.getAttributes();
-                    int targetModeId = lp.preferredDisplayModeId;
+                    int targetModeId = 0;
                     float targetRate = 0.0f;
-                    if (best != null) {
-                        targetModeId = best.getModeId();
-                        targetRate = best.getRefreshRate();
-                    } else if (preferredHz > 0) {
-                        targetRate = (float) preferredHz;
+                    if (preferredHz > 0) {
+                        android.view.Display display = null;
+                        if (activity instanceof HorizonActivity) {
+                            display = ((HorizonActivity) activity).resolveDisplay();
+                        }
+                        if (display == null) {
+                            display = window.getWindowManager().getDefaultDisplay();
+                        }
+                        if (display != null) {
+                            android.view.Display.Mode current = display.getMode();
+                            android.view.Display.Mode[] modes = display.getSupportedModes();
+                            android.view.Display.Mode best = null;
+                            for (android.view.Display.Mode m : modes) {
+                                if (current != null && (m.getPhysicalWidth() != current.getPhysicalWidth()
+                                        || m.getPhysicalHeight() != current.getPhysicalHeight())) {
+                                    continue;
+                                }
+                                if (Math.abs(m.getRefreshRate() - preferredHz) < 1.5f) {
+                                    best = m;
+                                    break;
+                                }
+                            }
+                            if (best != null) {
+                                targetModeId = best.getModeId();
+                                targetRate = best.getRefreshRate();
+                            } else {
+                                targetRate = (float) preferredHz;
+                            }
+                        } else {
+                            targetRate = (float) preferredHz;
+                        }
                     }
                     if (lp.preferredDisplayModeId != targetModeId
                             || Math.abs(lp.preferredRefreshRate - targetRate) > 0.01f) {

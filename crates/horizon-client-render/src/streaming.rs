@@ -501,8 +501,12 @@ fn free_meshes(pool: &Mutex<MeshPool>, meshes: Vec<((i32, i32, i32), SectionMesh
     let mut iter = meshes.into_iter();
     let mut rejected = Vec::new();
     {
+        #[cfg(target_os = "android")]
+        let limit = crate::android_runtime::mesh_cache_budget();
+        #[cfg(not(target_os = "android"))]
+        let limit = MeshPool::BYTES;
         let mut guard = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        while guard.meshes.len() < MeshPool::COUNT && guard.bytes < MeshPool::BYTES {
+        while guard.meshes.len() < MeshPool::COUNT && guard.bytes < limit {
             let Some((_, mesh)) = iter.next() else {
                 break;
             };

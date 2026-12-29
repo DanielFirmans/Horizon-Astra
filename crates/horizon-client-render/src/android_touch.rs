@@ -840,7 +840,7 @@ impl TouchControls {
                             color,
                         );
                     }
-                    _ => fitted_sprite_state(b, a, name, held, bounds, color),
+                    _ => fitted_sprite_state(b, a, name, pressed, bounds, color),
                 }
             }
             if let Some(e) = &self.editor
@@ -1108,7 +1108,10 @@ impl TouchControls {
                     if let Some((role, _)) = self.fingers.get_mut(&id)
                         && matches!(role, Role::Button(_) | Role::Shield)
                     {
-                        *role = if self.passthrough_fingers.contains(&id) {
+                        let allow_look = self.passthrough_fingers.contains(&id)
+                            && (!matches!(role, Role::Button(Button::RightTrigger))
+                                || self.settings.attack_button_look);
+                        *role = if allow_look {
                             Role::Look {
                                 start: point,
                                 since: Instant::now(),
@@ -1185,18 +1188,21 @@ impl TouchControls {
                 ..
             } = role
             {
-                let drag_thresh = if is_custom_passthrough {
-                    0.012
-                } else if self.settings.zero_latency_touch {
-                    0.002
-                } else {
-                    0.010
-                };
-                *dragged |=
-                    ((point[0] - start[0]) * aspect).hypot(point[1] - start[1]) > drag_thresh;
+                // Match Starling touch.rs:401-404: commit hold BEFORE updating dragged,
+                // and use Starling's 0.018 DRAG_SLOP so finger jitter during eat/bow/break
+                // never cancels a hold into a camera drag.
                 if !*dragged && since.elapsed() >= HOLD_DELAY {
                     *committed = true;
                 }
+                let drag_thresh = if is_custom_passthrough {
+                    0.014
+                } else if self.settings.zero_latency_touch {
+                    0.008
+                } else {
+                    0.018
+                };
+                *dragged |=
+                    ((point[0] - start[0]) * aspect).hypot(point[1] - start[1]) > drag_thresh;
                 if *dragged {
                     let d = [point[0] - previous[0], point[1] - previous[1]];
                     *previous = point;
@@ -2908,7 +2914,7 @@ mod tests {
         for enabled in [true, false] {
             let mut touch = TouchControls::default();
             touch.settings.mode = Mode::Crosshair;
-            assert!(touch.settings.attack_button_look);
+            assert!(!touch.settings.attack_button_look);
             touch.settings.attack_button_look = enabled;
             let start = touch.placement(Control::Attack).center;
             touch.update(1, start, true, false);

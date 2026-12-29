@@ -587,6 +587,7 @@ pub(super) fn supported(
         && downlevel.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
         // The pass binds 8, the last cave culling's graph.
         && limits.max_storage_buffers_per_shader_stage >= 8
+        && !super::tiled_solid_gpu(info)
         && !super::flat::is_broken_intel_vulkan(info)
         && !loses_base_vertex(info, flat_min_sections.is_some())
 }

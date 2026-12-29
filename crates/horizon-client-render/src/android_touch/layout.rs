@@ -661,7 +661,7 @@ impl Default for Settings {
                 row[c as usize].visible_in_game = true;
                 row[c as usize].visible_in_menu = false;
             }
-            row[Control::Attack as usize].passthrough = true;
+            row[Control::Attack as usize].passthrough = false;
         }
         Self {
             mode: Mode::Crosshair,
@@ -687,12 +687,12 @@ impl Default for Settings {
             inventory_controls: false,
             virtual_mouse_enabled: false,
             disable_game_animations: false,
-            zero_latency_touch: true,
+            zero_latency_touch: false,
             resolution_scale_percent: default_res_scale(),
             virtual_mouse_sensitivity: 1.0,
             virtual_mouse_pointer_scale: default_pointer_scale(),
             crosshair_gestures: false,
-            attack_button_look: true,
+            attack_button_look: false,
             gyroscope: false,
             gyro_sensitivity: 1.0,
             attack_indicator_left: true,
@@ -878,7 +878,7 @@ impl Settings {
         if self.control_style == ControlStyle::Mcpe {
             if self.is_default_preset() {
                 for row in &mut self.layouts {
-                    row[Control::Attack as usize].passthrough = true;
+                    row[Control::Attack as usize].passthrough = false;
                 }
             }
             for row in &mut self.layouts {

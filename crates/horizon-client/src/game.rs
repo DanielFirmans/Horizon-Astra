@@ -2845,10 +2845,13 @@ impl Game<'_> {
         let eye = self.eye_position()?;
         #[cfg(target_os = "android")]
         let (eye, forward) = {
-            if let Some(point) = self
-                .android_touch_controls
-                .aim
-                .or(self.android_touch_held.touch_aim)
+            let allow_touch_aim = !self.android_touch_controls.crosshair()
+                || self.android_touch_controls.settings.crosshair_gestures;
+            if allow_touch_aim
+                && let Some(point) = self
+                    .android_touch_controls
+                    .aim
+                    .or(self.android_touch_held.touch_aim)
             {
                 let fov = f64::from(self.fov_degrees(1.0, eye));
                 let [w, h] = self.android_surface_size();

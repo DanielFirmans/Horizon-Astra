@@ -726,7 +726,10 @@ impl Game<'_> {
     /// drawn like an item tooltip (4 px of padding on every side).
     pub(super) fn tooltip(&self, batch: &mut HudBatch, text: &str, x: f32, y: f32) {
         let atlas = &self.gui.atlas;
-        let lines = vec![(horizon_client::text::Text::literal(text), u32::MAX)];
+        let lines: Vec<_> = text
+            .split('\n')
+            .map(|line| (horizon_client::text::Text::literal(line), u32::MAX))
+            .collect();
         let screen = (batch.width, batch.height);
         let Some(at) = self.tooltip_pre(batch, None, &lines, &[], (x, y), screen) else {
             return;
@@ -1061,7 +1064,7 @@ impl Game<'_> {
         let browser_tip = self.draw_mod_browser(batch);
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
         #[cfg(target_os = "android")]
-        let skip_first_carried = tab.inventory && self.creative_split_fit(batch.width);
+        let skip_first_carried = split_on && !tab.inventory;
         #[cfg(not(target_os = "android"))]
         let skip_first_carried = false;
         if !skip_first_carried {
@@ -1282,7 +1285,7 @@ impl Game<'_> {
                 if !targets.is_empty() {
                     let origin_have = self
                         .android_creative_right_stack(origin)
-                        .filter(|s| s.item == tpl.item)
+                        .filter(|s| s.same_item_same_components(tpl))
                         .map_or(0, |s| s.count);
                     let pool = split_base.min(origin_have);
                     let share = pool / targets.len() as u32;
@@ -1298,7 +1301,10 @@ impl Game<'_> {
                         batch.fill(&self.gui.atlas, sx - 1.0, sy, 1.0, 16.0, white);
                         batch.fill(&self.gui.atlas, sx + 16.0, sy, 1.0, 16.0, white);
                         if share > 0 {
-                            let existing = self.android_creative_right_stack(slot).map_or(0, |e| e.count);
+                            let existing = self
+                                .android_creative_right_stack(slot)
+                                .filter(|e| e.same_item_same_components(tpl))
+                                .map_or(0, |e| e.count);
                             let give = share.min(max_stack.saturating_sub(existing));
                             used += give;
                             let mut preview = tpl.clone();
@@ -1331,14 +1337,19 @@ impl Game<'_> {
 
             // Keep carried stack strictly ON TOP of both windows (Starling 1gi667.jpg).
             self.draw_carried(batch);
-            // Dock item name cleanly at far RIGHT outside the right Inventory panel (exact Starling slots.rs:921-947).
+            // Dock item name (+ blue category tabs) cleanly at far RIGHT outside the right Inventory panel.
+            let docked_stack: Option<ItemStack> = if let Some(ref item) = right_tip {
+                Some(item.clone())
+            } else if let Some(rs) = sel_right {
+                self.android_creative_right_stack(rs)
+            } else if let Some(item_idx) = sel_slot {
+                self.creative_screen.items(&self.pack.names).get(item_idx).cloned()
+            } else {
+                None
+            };
             let docked_name = if over_trash {
                 Some(self.translate_with_fallback("inventory.binSlot", "Destroy Item"))
-            } else if let Some(ref item) = right_tip {
-                Some(self.stack_hover_name(item))
-            } else if let Some(rs) = sel_right
-                && let Some(ref st) = self.android_creative_right_stack(rs)
-            {
+            } else if let Some(ref st) = docked_stack {
                 Some(self.stack_hover_name(st))
             } else {
                 CREATIVE_SELECTED_NAME.with(|c| c.borrow().clone())
@@ -1350,7 +1361,7 @@ impl Game<'_> {
                 let room_right = batch.width - right_edge - GAP - 4.0;
                 let room_left = left_edge - GAP - 4.0;
                 let max_w = room_right.max(room_left).max(60.0);
-                let mut lines: Vec<String> = Vec::new();
+                let mut tip_lines: Vec<(horizon_client::text::Text, u32)> = Vec::new();
                 let mut cur = String::new();
                 for word in name.split_whitespace() {
                     let cand = if cur.is_empty() {
@@ -1361,16 +1372,24 @@ impl Game<'_> {
                     if HudBatch::text_width(&self.gui.atlas, &cand) <= max_w || cur.is_empty() {
                         cur = cand;
                     } else {
-                        lines.push(std::mem::replace(&mut cur, word.to_owned()));
+                        tip_lines.push((
+                            horizon_client::text::Text::literal(std::mem::replace(&mut cur, word.to_owned())),
+                            u32::MAX,
+                        ));
                     }
                 }
                 if !cur.is_empty() {
-                    lines.push(cur);
+                    tip_lines.push((horizon_client::text::Text::literal(cur), u32::MAX));
                 }
-                let joined = lines.join("\n");
-                let tw = lines
+                if !over_trash
+                    && let Some(ref st) = docked_stack
+                {
+                    let is_grid = sel_right.is_none() && right_tip.is_none();
+                    tip_lines.extend(self.creative_tooltip_tabs(st, is_grid));
+                }
+                let tw = tip_lines
                     .iter()
-                    .map(|l| HudBatch::text_width(&self.gui.atlas, l))
+                    .map(|(t, _)| HudBatch::text_width(&self.gui.atlas, &t.plain()))
                     .fold(0.0_f32, f32::max);
                 let base_y = docked_slot_y.unwrap_or(ry + 56.0);
                 let (tx, ty) = if tw <= room_right {
@@ -1380,8 +1399,7 @@ impl Game<'_> {
                 } else {
                     ((rx + (Creative::WIDTH - tw) * 0.5).max(4.0), ry + Creative::HEIGHT + GAP)
                 };
-                // tooltip() offsets (+12, -12) from the passed point; compensate so box docks cleanly at (tx, ty).
-                self.tooltip(batch, &joined, tx - 12.0, ty + 12.0);
+                self.draw_tooltip_lines(batch, &tip_lines, tx - 12.0, ty + 12.0);
             }
         }
     }

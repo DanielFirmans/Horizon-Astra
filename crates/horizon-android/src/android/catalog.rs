@@ -85,7 +85,7 @@ pub struct Config {
     pub battery_perf_mode: bool,
     #[serde(default)]
     pub max_fps_mode: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub zero_latency_touch: bool,
     #[serde(default = "default_true")]
     pub fast_chunk_upload: bool,
@@ -144,7 +144,7 @@ impl Default for Config {
             super_perf_mode: false,
             battery_perf_mode: false,
             max_fps_mode: false,
-            zero_latency_touch: true,
+            zero_latency_touch: false,
             fast_chunk_upload: true,
             adreno_split_solid: true,
             vulkan_early_depth: false,
@@ -317,10 +317,6 @@ impl Config {
             settings.chunk_fade = 0.0;
             settings.view_bobbing = false;
             settings.menu_blur = 0;
-        } else if !self.super_perf_mode {
-            settings.horizon.animated_textures = true;
-            settings.chunk_fade = 1.0;
-            settings.view_bobbing = true;
         }
         if self.super_perf_mode {
             settings.render_distance = settings.render_distance.min(8);
@@ -360,7 +356,6 @@ impl Config {
             settings.horizon.cave_culling = true;
             settings.horizon.entity_culling = horizon_client::graphics::EntityCullingMode::Asynchronous;
         }
-        settings.horizon.resolution_scale = self.render_scale.percent().clamp(25, 100);
         match self.renderer {
             RendererMode::OpenGl => {
                 settings.horizon.api = horizon_client::graphics::GraphicsApi::OpenGl;

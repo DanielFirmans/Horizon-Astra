@@ -3826,7 +3826,9 @@ impl Renderer {
         let pipelines_step = crate::spans::startup::step("renderer.pipelines_textures");
         let shown_panorama = previous.map(|renderer| &renderer.panorama);
         let terrain_step = crate::spans::startup::step("renderer.terrain_pipelines");
-        let gpu_timer = if cfg!(target_os = "android") {
+        let gpu_timer = if cfg!(target_os = "android")
+            && adapter.get_info().backend != wgpu::Backend::Vulkan
+        {
             None
         } else {
             timing::GpuTimer::new(&device, &queue)
@@ -5649,7 +5651,7 @@ impl Renderer {
             )
             .map(|mut flat| {
                 flat.direct = flat::draws_direct(&info, indirect_execution);
-                if adreno_vulkan_android(&info) {
+                if adreno_vulkan_android(&info) && crate::android_runtime::adreno_split_solid() {
                     let layout = kept.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                         label: Some("Horizon terrain layout (flat cutout static)"),
                         bind_group_layouts: &[Some(&bindings), Some(&flat.draw_layout)],
@@ -5731,7 +5733,9 @@ impl Renderer {
                         "fs_solid",
                         back,
                     );
-                    let solid_cutout_static = adreno_vulkan_android(&adapter_info).then(|| {
+                    let solid_cutout_static = (adreno_vulkan_android(&adapter_info)
+                        && crate::android_runtime::adreno_split_solid())
+                    .then(|| {
                         section(
                             "Terrain solid cutout static",
                             "vs_section_cutout",
@@ -5770,7 +5774,9 @@ impl Renderer {
             None => {
                 let (solid, solid_opaque, solid_cutout, solid_mirror, flipped) =
                     buffered.unwrap_or_else(buffered_solids);
-                let solid_cutout_static = adreno_vulkan_android(&adapter_info).then(|| {
+                let solid_cutout_static = (adreno_vulkan_android(&adapter_info)
+                    && crate::android_runtime::adreno_split_solid())
+                .then(|| {
                     solid_in(
                         &layout,
                         "Terrain solid cutout static",
@@ -9463,6 +9469,15 @@ impl Renderer {
                     .push(section_instance(v.origin, code, visibility(section)));
             }
         }
+        let any_fading = if !fading_in
+            && !fading_over_lods
+            && visible_lods.is_empty()
+            && shadow_lods.is_empty()
+        {
+            false
+        } else {
+            self.origins.iter().any(|o| o[3] < 0.0)
+        };
         if !self.origins.is_empty() {
             self.uploads.buffer(
                 &mut encoder,
@@ -12168,7 +12183,7 @@ impl Renderer {
                     // in two-phase Hi-Z frames this keeps LOD depth out of Phase 1's Hi-Z pyramid
                     // (preventing false occlusion during near-section/LOD crossfades) while letting
                     // early-Z reject LOD fragments behind all near terrain.
-                    let any_fading = self.origins.iter().any(|o| o[3] < 0.0);
+                    // Reuse precomputed `any_fading` from `self.origins` population above.
                     let cutout_pipeline = self
                         .solid_cutout_static
                         .as_ref()
@@ -12218,7 +12233,7 @@ impl Renderer {
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                 }
                 Some(flat) => {
-                    let any_fading = self.origins.iter().any(|o| o[3] < 0.0);
+                    // Reuse precomputed `any_fading` from `self.origins` population above.
                     let flat_cutout_pipeline = flat
                         .solid_cutout_static
                         .as_ref()
@@ -12322,7 +12337,7 @@ impl Renderer {
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                 }
                 None => {
-                    let any_fading = self.origins.iter().any(|o| o[3] < 0.0);
+                    // Reuse precomputed `any_fading` from `self.origins` population above.
                     let cutout_pipeline = self
                         .solid_cutout_static
                         .as_ref()

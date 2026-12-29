@@ -1202,8 +1202,11 @@ impl Game<'_> {
             m.previous_limb_speed = 0.0;
             0.0
         } else {
-            let x_angle = ((cx - cursor.0) / 40.0).atan();
-            let y_angle = ((cy - cursor.1) / 40.0).atan();
+            let (x_angle, y_angle) = if cursor.0 < 0.0 || cursor.1 < 0.0 {
+                (0.0, 0.0)
+            } else {
+                (((cx - cursor.0) / 40.0).atan(), ((cy - cursor.1) / 40.0).atan())
+            };
             // The render state: still, facing out, the head toward the cursor.
             m.previous = m.position;
             m.body_yaw = 180.0 + x_angle * 20.0;

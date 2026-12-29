@@ -70,9 +70,7 @@ pub struct Reuse {
     pipeline_layouts: Kept<wgpu::PipelineLayout>,
     render: Kept<wgpu::RenderPipeline>,
     #[cfg(target_os = "android")]
-    pipeline_cache: Mutex<Option<(std::path::PathBuf, u64, wgpu::PipelineCache)>>,
-    #[cfg(target_os = "android")]
-    pipeline_cache_init: std::sync::atomic::AtomicBool,
+    pipeline_cache: std::sync::OnceLock<Option<(std::path::PathBuf, u64, wgpu::PipelineCache)>>,
 }
 
 #[cfg(target_os = "android")]
@@ -96,62 +94,48 @@ fn android_pipeline_cache_key(info: &wgpu::AdapterInfo) -> u64 {
 impl Reuse {
     #[cfg(target_os = "android")]
     fn ensure_pipeline_cache(&self, device: &wgpu::Device) {
-        if self
-            .pipeline_cache_init
-            .swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
-            return;
-        }
-        let info = device.adapter_info();
-        if info.backend != wgpu::Backend::Vulkan {
-            return;
-        }
-        let Some(dir) = crate::android_runtime::cache_dir() else {
-            return;
-        };
-        let key = android_pipeline_cache_key(&info);
-        let path = dir.join(format!("vulkan-pipeline-{key:016x}.cache"));
-        let bytes = std::fs::read(&path).ok().filter(|b| !b.is_empty());
-        let Some(cache) = horizon_hdr::load_pipeline_cache(
-            device,
-            Some("Horizon Android persistent pipeline cache"),
-            key,
-            bytes.as_deref(),
-        ) else {
-            return;
-        };
-        *self
-            .pipeline_cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some((path, key, cache));
+        let _ = self.pipeline_cache.get_or_init(|| {
+            let info = device.adapter_info();
+            if info.backend != wgpu::Backend::Vulkan {
+                return None;
+            }
+            let dir = crate::android_runtime::cache_dir()?;
+            let key = android_pipeline_cache_key(&info);
+            let path = dir.join(format!("vulkan-pipeline-{key:016x}.cache"));
+            let bytes = std::fs::read(&path).ok().filter(|b| !b.is_empty());
+            let cache = horizon_hdr::load_pipeline_cache(
+                device,
+                Some("Horizon Android persistent pipeline cache"),
+                key,
+                bytes.as_deref(),
+            )?;
+            Some((path, key, cache))
+        });
     }
 
     #[cfg(target_os = "android")]
     fn save_pipeline_cache(&self) {
-        let data = {
-            let guard = self
-                .pipeline_cache
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let Some((path, key, cache)) = guard.as_ref() else {
-                return;
-            };
-            cache
-                .get_data()
-                .filter(|d| !d.is_empty())
-                .map(|d| (path.clone(), horizon_hdr::encode_pipeline_cache(*key, &d)))
+        let Some((path, key, cache)) = self.pipeline_cache.get().and_then(|c| c.as_ref()) else {
+            return;
         };
-        if let Some((path, bytes)) = data {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let tmp = path.with_extension("tmp");
-            if std::fs::write(&tmp, &bytes).is_ok() {
-                let _ = std::fs::rename(&tmp, &path);
-            } else {
-                let _ = std::fs::remove_file(&tmp);
-            }
-        }
+        let Some(data) = cache.get_data().filter(|d| !d.is_empty()) else {
+            return;
+        };
+        let path = path.clone();
+        let bytes = horizon_hdr::encode_pipeline_cache(*key, &data);
+        let _ = std::thread::Builder::new()
+            .name("horizon-pipeline-cache-save".into())
+            .spawn(move || {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let tmp = path.with_extension("tmp");
+                if std::fs::write(&tmp, &bytes).is_ok() {
+                    let _ = std::fs::rename(&tmp, &path);
+                } else {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            });
     }
 
     /// A renderer starts building: what it asks for is kept, the rest is let
@@ -239,9 +223,8 @@ impl On<'_> {
                 && let Some((_, _, cache)) = self
                     .reuse
                     .pipeline_cache
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .as_ref()
+                    .get()
+                    .and_then(|c| c.as_ref())
             {
                 let mut desc = descriptor.clone();
                 desc.cache = Some(cache);

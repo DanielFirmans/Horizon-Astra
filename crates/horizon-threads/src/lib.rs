@@ -159,7 +159,7 @@ fn performance_cores() -> Option<usize> {
     (read == 0 && count > 0).then_some(count as usize)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn performance_cores() -> Option<usize> {
     // Read max frequencies across CPUs from sysfs
     let mut max_freq = 0u64;
@@ -269,7 +269,7 @@ fn performance_cores() -> Option<usize> {
     None
 }
 
-#[cfg(not(any(target_vendor = "apple", target_os = "linux", windows)))]
+#[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android", windows)))]
 fn performance_cores() -> Option<usize> {
     None
 }

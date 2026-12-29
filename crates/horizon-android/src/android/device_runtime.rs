@@ -121,11 +121,7 @@ pub fn frame(enabled: bool, hz: u16, active: bool) -> Frame {
         crate::APP.with(|app| {
             if let Some(w) = app.borrow().as_ref().and_then(|a| a.native_window()) {
                 let ptr = w.ptr().as_ptr() as usize;
-                let requested = if active {
-                    if hz == 0 { 60 } else { hz }
-                } else {
-                    0
-                };
+                let requested = if active { hz } else { 0 };
                 if r.window != ptr || r.hz != requested {
                     r.rate_status = match r.symbols.set_frame_rate {
                         Some(f) => unsafe { f(ptr as *mut c_void, f32::from(requested), 0) },
@@ -145,8 +141,8 @@ pub fn frame(enabled: bool, hz: u16, active: bool) -> Frame {
             return;
         }
         // Use an explicit frame budget; never infer it from a slow frame itself.
-        // Auto (hz == 0) defaults to 60 Hz so capped/60 FPS play does not boost to 120 Hz and throttle.
-        let target = 1_000_000_000i64 / i64::from(if hz == 0 { 60 } else { hz });
+        // Auto (hz == 0) targets 120 Hz (8.33 ms) so high-refresh displays boost P-cores properly.
+        let target = 1_000_000_000i64 / i64::from(if hz == 0 { 120 } else { hz });
         unsafe {
             if r.session.is_null() && !r.hint_failed {
                 if let (Some(get), Some(create)) =

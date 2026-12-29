@@ -327,17 +327,29 @@ fn android_main(app: AndroidApp) {
     exit_reports::install(&home);
     let _ = std::fs::remove_file(home.join("android-error.txt"));
     if let Some(mut data) = engine_data {
-        let copied = (|| -> std::io::Result<()> {
-            let mut file = std::fs::File::create(home.join("engine-data.partial"))?;
-            std::io::copy(&mut data, &mut file)?;
-            drop(file);
-            std::fs::rename(
-                home.join("engine-data.partial"),
-                home.join("engine-data.zip"),
-            )
-        })();
-        if let Err(error) = copied {
-            log::error!("Cannot unpack engine data: {error}");
+        let zip_path = home.join("engine-data.zip");
+        let stamp_path = home.join("engine-data.version");
+        let stamp = format!(
+            "{}:{}:{}",
+            env!("CARGO_PKG_VERSION"),
+            option_env!("HORIZON_ANDROID_BUILD_COMMIT").unwrap_or(""),
+            data.length(),
+        );
+        let up_to_date = zip_path.is_file()
+            && std::fs::read_to_string(&stamp_path)
+                .map(|s| s == stamp)
+                .unwrap_or(false);
+        if !up_to_date {
+            let copied = (|| -> std::io::Result<()> {
+                let mut file = std::fs::File::create(home.join("engine-data.partial"))?;
+                std::io::copy(&mut data, &mut file)?;
+                drop(file);
+                std::fs::rename(home.join("engine-data.partial"), &zip_path)?;
+                std::fs::write(&stamp_path, &stamp)
+            })();
+            if let Err(error) = copied {
+                log::error!("Cannot unpack engine data: {error}");
+            }
         }
     }
     let mut launcher = launcher::Launcher::new(home.clone());

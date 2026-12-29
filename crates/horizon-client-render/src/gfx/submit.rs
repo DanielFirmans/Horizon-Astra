@@ -33,7 +33,7 @@ fn wanted_for_setting(backend: wgpu::Backend, setting: Option<&str>) -> bool {
     match setting {
         Some("0") => false,
         Some("1") => true,
-        _ => cfg!(target_os = "linux") && backend != wgpu::Backend::Gl,
+        _ => cfg!(any(target_os = "linux", target_os = "android")) && backend != wgpu::Backend::Gl,
     }
 }
 
