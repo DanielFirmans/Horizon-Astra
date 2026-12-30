@@ -351,7 +351,9 @@ impl Config {
             settings.cutout_leaves = false;
             settings.smooth_lighting = false;
             settings.graphics_preset = "fast".into();
-            settings.horizon.upload_budget_kib = 1536;
+            if !self.fast_chunk_upload {
+                settings.horizon.upload_budget_kib = 1536;
+            }
         }
         settings.horizon.battery = self.battery_perf_mode;
         if self.battery_perf_mode {
@@ -370,9 +372,7 @@ impl Config {
             settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
             settings.inactivity_fps_limit = "minimized".into();
         }
-        if self.fast_chunk_upload && settings.horizon.upload_budget_kib == 0 {
-            settings.horizon.upload_budget_kib = 4096;
-        } else if !self.fast_chunk_upload && self.super_perf_mode {
+        if self.fast_chunk_upload {
             settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(4096);
         }
         if self.super_perf_mode || self.battery_perf_mode {
@@ -879,21 +879,52 @@ impl Catalog {
                 }
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if ft.is_dir() {
-                    if kind == crate::content_files::Kind::Mods
-                        && crate::content_files::plain_name(&name)
-                        && entry.path().join("horizon-mod.toml").is_file()
-                    {
-                        let rel = format!("horizon-mods/{name}");
-                        let enabled = on.enabled.contains(&name) && !on.disabled.contains(&name);
-                        self.local.push(LocalItem {
-                            kind,
-                            file: rel,
-                            title: name.clone(),
-                            enabled,
-                            size_bytes: 0,
-                            badge: "MOD",
-                            subtitle: format!("Ported Mod Folder  •  horizon-mods/{name}"),
-                        });
+                    if crate::content_files::plain_name(&name) {
+                        if kind == crate::content_files::Kind::Mods
+                            && entry.path().join("horizon-mod.toml").is_file()
+                        {
+                            let rel = format!("horizon-mods/{name}");
+                            let enabled =
+                                on.enabled.contains(&name) && !on.disabled.contains(&name);
+                            self.local.push(LocalItem {
+                                kind,
+                                file: rel,
+                                title: name.clone(),
+                                enabled,
+                                size_bytes: 0,
+                                badge: "MOD",
+                                subtitle: format!("Ported Mod Folder  •  horizon-mods/{name}"),
+                            });
+                        } else if kind == crate::content_files::Kind::Packs
+                            && entry.path().join("pack.mcmeta").is_file()
+                        {
+                            let enabled =
+                                settings.resource_packs.contains(&format!("file/{name}"));
+                            self.local.push(LocalItem {
+                                kind,
+                                file: name.clone(),
+                                title: name.clone(),
+                                enabled,
+                                size_bytes: 0,
+                                badge: "PACK",
+                                subtitle: format!("Resource Pack (folder)  •  {name}"),
+                            });
+                        } else if kind == crate::content_files::Kind::Shaders
+                            && (entry.path().join("shaders").is_dir()
+                                || entry.path().join("horizon-shaders.toml").is_file())
+                        {
+                            let enabled =
+                                shader_pack_matches(&game, &settings.horizon.shader_pack, &name);
+                            self.local.push(LocalItem {
+                                kind,
+                                file: name.clone(),
+                                title: name.clone(),
+                                enabled,
+                                size_bytes: 0,
+                                badge: "SHADER",
+                                subtitle: format!("Shader Pack (folder)  •  {name}"),
+                            });
+                        }
                     }
                     continue;
                 }
@@ -2438,16 +2469,21 @@ impl Catalog {
             }
             let target = dir.join(&item.file);
             let meta = std::fs::symlink_metadata(&target).map_err(|e| e.to_string())?;
-            if !meta.is_file() || meta.file_type().is_symlink() {
+            if meta.file_type().is_symlink() || (!meta.is_file() && !meta.is_dir()) {
                 return Err(
-                    "Only an explicitly selected regular add-on file can be removed".into(),
+                    "Only an explicitly selected regular add-on file or folder can be removed"
+                        .into(),
                 );
             }
             let path = game.join("options.txt");
             let mut settings = horizon_client::settings::Settings::load(&path);
             let was_active_shader = item.kind == crate::content_files::Kind::Shaders
                 && shader_pack_matches(&game, &settings.horizon.shader_pack, &item.file);
-            std::fs::remove_file(target).map_err(|e| e.to_string())?;
+            if meta.is_dir() {
+                std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+            } else {
+                std::fs::remove_file(&target).map_err(|e| e.to_string())?;
+            }
             let relative = format!("{}/{}", item.kind.folder(), item.file);
             let mut installed = Installed::load(&game);
             installed.entries.retain(|e| e.file != relative);

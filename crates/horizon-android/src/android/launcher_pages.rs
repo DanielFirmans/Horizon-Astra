@@ -1616,9 +1616,7 @@ impl Launcher {
                 );
             } else {
                 let game_home = self.catalog.config.game_home(&self.home);
-                let touch_cfg = horizon_client::android_touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
-                );
+                let touch_cfg = cached_touch_settings(&game_home);
                 let card_y = 58.0 + slide_y;
                 let bottom_reserve = if self.error.is_some() || !self.catalog.status.is_empty() {
                     46.0
@@ -5230,9 +5228,8 @@ impl Launcher {
         let step_y = 72.0;
 
         let game_home = self.catalog.config.game_home(&self.home);
-        let opts = horizon_client::settings::Settings::load(&game_home.join("options.txt"));
-        let touch_cfg =
-            horizon_client::android_touch::Settings::load_from(&game_home.join("horizon-touch.json"));
+        let opts = cached_game_options(&game_home);
+        let touch_cfg = cached_touch_settings(&game_home);
 
         match cat {
             SettingsCategory::Video => {
@@ -9190,3 +9187,87 @@ fn decode_custom_gif(
         delays_ms,
     })
 }
+
+fn file_stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+fn cached_game_options(game_home: &std::path::Path) -> horizon_client::settings::Settings {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant, SystemTime};
+    struct Entry {
+        path: std::path::PathBuf,
+        checked_at: Instant,
+        stamp: Option<(SystemTime, u64)>,
+        settings: horizon_client::settings::Settings,
+    }
+    static CACHE: Mutex<Option<Entry>> = Mutex::new(None);
+    let path = game_home.join("options.txt");
+    let now = Instant::now();
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = guard.as_mut()
+        && entry.path == path
+    {
+        if now.duration_since(entry.checked_at) < Duration::from_millis(300) {
+            return entry.settings.clone();
+        }
+        let stamp = file_stamp(&path);
+        entry.checked_at = now;
+        if stamp == entry.stamp {
+            return entry.settings.clone();
+        }
+        entry.stamp = stamp;
+        entry.settings = horizon_client::settings::Settings::load(&path);
+        return entry.settings.clone();
+    }
+    let stamp = file_stamp(&path);
+    let settings = horizon_client::settings::Settings::load(&path);
+    *guard = Some(Entry {
+        path,
+        checked_at: now,
+        stamp,
+        settings: settings.clone(),
+    });
+    settings
+}
+
+fn cached_touch_settings(game_home: &std::path::Path) -> horizon_client::android_touch::Settings {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant, SystemTime};
+    struct Entry {
+        path: std::path::PathBuf,
+        checked_at: Instant,
+        stamp: Option<(SystemTime, u64)>,
+        settings: horizon_client::android_touch::Settings,
+    }
+    static CACHE: Mutex<Option<Entry>> = Mutex::new(None);
+    let path = game_home.join("horizon-touch.json");
+    let now = Instant::now();
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = guard.as_mut()
+        && entry.path == path
+    {
+        if now.duration_since(entry.checked_at) < Duration::from_millis(300) {
+            return entry.settings.clone();
+        }
+        let stamp = file_stamp(&path);
+        entry.checked_at = now;
+        if stamp == entry.stamp {
+            return entry.settings.clone();
+        }
+        entry.stamp = stamp;
+        entry.settings = horizon_client::android_touch::Settings::load_from(&path);
+        return entry.settings.clone();
+    }
+    let stamp = file_stamp(&path);
+    let settings = horizon_client::android_touch::Settings::load_from(&path);
+    *guard = Some(Entry {
+        path,
+        checked_at: now,
+        stamp,
+        settings: settings.clone(),
+    });
+    settings
+}
+

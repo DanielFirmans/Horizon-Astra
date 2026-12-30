@@ -1673,20 +1673,50 @@ pub(super) fn list_menu_mods(
     mods.installed.clear();
     mods.info.clear();
     for path in horizon_mod_package::find(&dir.join(DIR)) {
-        let Ok(package) = horizon_mod_package::Package::read(&path) else {
-            continue;
-        };
-        let m = &package.manifest;
-        mods.info
-            .insert(m.id.clone(), ModInfo::of(m, package.icon.as_ref()));
-        mods.installed.push(Installed {
-            id: m.id.clone(),
-            title: format!("{} {}", m.name, m.version),
-            description: m.description.clone(),
-            problem: None,
-            dev: false,
-            native: None,
-        });
+        match horizon_mod_package::Package::read(&path) {
+            Ok(package) => {
+                let m = &package.manifest;
+                mods.info
+                    .insert(m.id.clone(), ModInfo::of(m, package.icon.as_ref()));
+                mods.installed.push(Installed {
+                    id: m.id.clone(),
+                    title: format!("{} {}", m.name, m.version),
+                    description: m.description.clone(),
+                    problem: None,
+                    dev: false,
+                    native: None,
+                });
+            }
+            Err(_) => {
+                if let Some((id, name, version, description, icon)) =
+                    super::mods::read_android_native_meta(&path)
+                {
+                    mods.info.insert(
+                        id.clone(),
+                        ModInfo {
+                            name: name.clone(),
+                            version: version.clone(),
+                            authors: Vec::new(),
+                            credits: String::new(),
+                            license: String::new(),
+                            license_url: None,
+                            homepage: None,
+                            issues: None,
+                            icon,
+                            warnings: Vec::new(),
+                        },
+                    );
+                    mods.installed.push(Installed {
+                        id,
+                        title: format!("{name} {version}"),
+                        description,
+                        problem: None,
+                        dev: false,
+                        native: None,
+                    });
+                }
+            }
+        }
     }
     for package in native.packages().iter().chain(native.refused()) {
         let m = &package.manifest;

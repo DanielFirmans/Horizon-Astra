@@ -3743,14 +3743,16 @@ impl OptionsUi {
                 Do::Toggle(i) => {
                     if let Some(m) = s.mods.installed.get(i) {
                         let id = m.id.clone();
-                        if s.mods.disabled.contains(&id) {
-                            s.mods.disabled.remove(&id);
-                            s.mods.enabled.insert(id);
-                        } else {
-                            s.mods.enabled.remove(&id);
-                            s.mods.disabled.insert(id);
+                        if !id.is_empty() {
+                            if s.mods.is_on(i) {
+                                s.mods.enabled.remove(&id);
+                                s.mods.disabled.insert(id);
+                            } else {
+                                s.mods.disabled.remove(&id);
+                                s.mods.enabled.insert(id);
+                            }
+                            events.push(Event::Changed);
                         }
-                        events.push(Event::Changed);
                     }
                 }
                 Do::Link(url) => events.push(Event::OpenLink(url)),

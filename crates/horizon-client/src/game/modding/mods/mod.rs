@@ -1822,6 +1822,57 @@ fn live_switch_of(
     }
 }
 
+/// Reads metadata from Android transpiled `.hmod` bundles (`horizon-native.json`) that
+/// `Package::read` rejects as legacy paths, so they still appear and toggle in the Mods screen.
+pub(super) fn read_android_native_meta(
+    path: &std::path::Path,
+) -> Option<(String, String, String, String, Option<Arc<[u8]>>)> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut zip = zip::ZipArchive::new(file).ok()?;
+    let json_text = {
+        let entry = zip.by_name("horizon-native.json").ok()?;
+        let mut s = String::new();
+        entry.take(256 * 1024).read_to_string(&mut s).ok()?;
+        s
+    };
+    let val: serde_json::Value = serde_json::from_str(&json_text).ok()?;
+    let id = val
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::to_owned)
+        })?;
+    let name = val
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&id)
+        .to_owned();
+    let version = val
+        .get("version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("1.0.0")
+        .to_owned();
+    let description = val
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+    let icon = zip.by_name("icon.png").ok().and_then(|entry| {
+        let mut buf = Vec::new();
+        entry.take(256 * 1024).read_to_end(&mut buf).ok()?;
+        (!buf.is_empty()).then(|| Arc::from(buf.into_boxed_slice()))
+    });
+    Some((id, name, version, description, icon))
+}
+
 /// Lists the native mods installed in `dir` but not compiled into this executable, each with a
 /// row saying so.
 pub(super) fn not_built(
@@ -1835,24 +1886,61 @@ pub(super) fn not_built(
     paths.retain(|p| p.extension().is_some_and(|e| e == "hmod"));
     paths.sort();
     for path in paths {
-        let Ok(package) = horizon_mod_package::Package::read(&path) else {
-            continue;
-        };
-        let m = &package.manifest;
-        let listed = mods.installed.iter().any(|row| row.id == m.id);
-        if package.is_native() && !listed && !built.iter().any(|b| b.id == m.id) {
-            mods.info.insert(
-                m.id.clone(),
-                mod_list::ModInfo::of(m, package.icon.as_ref()),
-            );
-            mods.installed.push(Installed {
-                id: m.id.clone(),
-                title: format!("{} {}", m.name, m.version),
-                description: m.description.clone(),
-                problem: Some(mod_list::NOT_BUILT.to_owned()),
-                dev: false,
-                native: None,
-            });
+        match horizon_mod_package::Package::read(&path) {
+            Ok(package) => {
+                let m = &package.manifest;
+                let listed = mods.installed.iter().any(|row| row.id == m.id);
+                if package.is_native() && !listed && !built.iter().any(|b| b.id == m.id) {
+                    mods.info.insert(
+                        m.id.clone(),
+                        mod_list::ModInfo::of(m, package.icon.as_ref()),
+                    );
+                    mods.installed.push(Installed {
+                        id: m.id.clone(),
+                        title: format!("{} {}", m.name, m.version),
+                        description: m.description.clone(),
+                        problem: Some(mod_list::NOT_BUILT.to_owned()),
+                        dev: false,
+                        native: None,
+                    });
+                }
+            }
+            Err(_) => {
+                if let Some((id, name, version, description, icon)) =
+                    read_android_native_meta(&path)
+                {
+                    let listed = mods.installed.iter().any(|row| row.id == id);
+                    if !listed && !built.iter().any(|b| b.id == id) {
+                        mods.info.insert(
+                            id.clone(),
+                            mod_list::ModInfo {
+                                name: name.clone(),
+                                version: version.clone(),
+                                authors: Vec::new(),
+                                credits: String::new(),
+                                license: String::new(),
+                                license_url: None,
+                                homepage: None,
+                                issues: None,
+                                icon,
+                                warnings: Vec::new(),
+                            },
+                        );
+                        mods.installed.push(Installed {
+                            id,
+                            title: format!("{name} {version}"),
+                            description,
+                            problem: if cfg!(target_os = "android") {
+                                None
+                            } else {
+                                Some(mod_list::NOT_BUILT.to_owned())
+                            },
+                            dev: false,
+                            native: None,
+                        });
+                    }
+                }
+            }
         }
     }
 }
@@ -1979,6 +2067,33 @@ impl Game<'_> {
                 let package = match read {
                     Ok(package) => package,
                     Err(e) => {
+                        if let Some((id, name, version, description, icon)) =
+                            read_android_native_meta(path)
+                        {
+                            info.insert(
+                                id.clone(),
+                                mod_list::ModInfo {
+                                    name: name.clone(),
+                                    version: version.clone(),
+                                    authors: Vec::new(),
+                                    credits: String::new(),
+                                    license: String::new(),
+                                    license_url: None,
+                                    homepage: None,
+                                    issues: None,
+                                    icon,
+                                    warnings: Vec::new(),
+                                },
+                            );
+                            return Installed {
+                                id,
+                                title: format!("{name} {version}"),
+                                description,
+                                problem: None,
+                                dev: false,
+                                native: None,
+                            };
+                        }
                         return Installed {
                             id: String::new(),
                             title: file.into_owned(),

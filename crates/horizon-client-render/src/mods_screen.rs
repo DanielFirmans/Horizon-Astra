@@ -379,7 +379,7 @@ impl ModsScreen {
                     .native
                     .as_ref()
                     .is_some_and(|page| !page.settings.is_empty() || !page.mappings.is_empty()),
-                is_enabled: !mods.disabled.contains(&installed.id),
+                is_enabled: mods.is_on(index),
                 status,
                 note,
             });
@@ -907,6 +907,14 @@ impl ModsScreen {
         {
             if let Some(sel) = self.selected.and_then(|s| self.entries.get_mut(s)) {
                 sel.is_enabled = !sel.is_enabled;
+                let off_text = tr("horizon.mods.screen.off").with_color(d::GRAY);
+                if sel.is_enabled {
+                    if sel.status.as_ref() == Some(&off_text) {
+                        sel.status = None;
+                    }
+                } else if sel.status.is_none() {
+                    sel.status = Some(off_text);
+                }
             }
             return (Action::Toggle(index), true);
         }

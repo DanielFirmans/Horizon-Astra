@@ -1195,7 +1195,11 @@ impl Default for Graphics {
             } else {
                 ParticleCullingMode::Off
             },
-            leaf_culling: LeafCullingMode::Off,
+            leaf_culling: if cfg!(target_os = "android") {
+                LeafCullingMode::Hollow
+            } else {
+                LeafCullingMode::Off
+            },
             opaque_ice: false,
             greedy_meshing: false,
             // The caches leave the picture as it is, so they are on unless the player turns one off.
@@ -1247,7 +1251,7 @@ impl Default for Graphics {
             hdr_failed_start: None,
             safe_start: None,
             battery: false,
-            shadow_cache: false,
+            shadow_cache: cfg!(target_os = "android"),
             ray_tracing: RayTracingMode::Auto,
             api: GraphicsApi::Auto,
             terrain_pipeline: TerrainPipelineMode::Auto,

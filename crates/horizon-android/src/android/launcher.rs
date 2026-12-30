@@ -1091,43 +1091,37 @@ impl ApplicationHandler for Launcher {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
-        if (self.catalog.config.max_fps_mode || self.catalog.config.super_perf_mode)
-            && !self.catalog.config.battery_perf_mode
+        let frame_ms = if self.worker.is_some()
+            || self.launching
+            || self.session_worker.is_some()
+            || self.catalog.busy()
+            || self.drag.is_some()
+            || self.login.pending()
+            || self.control_editor.is_some()
+            || self
+                .catalog
+                .project_modal
+                .as_ref()
+                .is_some_and(|m| m.loading)
+            || self.anim.is_active()
+            || ({
+                let theme = horizon_client::android_ui_theme::active_theme();
+                (theme.is_horizon || theme.is_nightly || theme.is_custom)
+                    && !horizon_client::android_ui_theme::motion::reduced_motion()
+                    && !horizon_client::android_ui_theme::motion::launcher_animations_disabled()
+            })
+            || (self.catalog.page == Page::Skins && self.wardrobe.is_animating())
+            || self
+                .feedback
+                .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280))
         {
-            events.set_control_flow(ControlFlow::Poll);
+            16
         } else {
-            let frame_ms = if self.worker.is_some()
-                || self.launching
-                || self.session_worker.is_some()
-                || self.catalog.busy()
-                || self.drag.is_some()
-                || self.login.pending()
-                || self.control_editor.is_some()
-                || self
-                    .catalog
-                    .project_modal
-                    .as_ref()
-                    .is_some_and(|m| m.loading)
-                || self.anim.is_active()
-                || ({
-                    let theme = horizon_client::android_ui_theme::active_theme();
-                    (theme.is_horizon || theme.is_nightly || theme.is_custom)
-                        && !horizon_client::android_ui_theme::motion::reduced_motion()
-                        && !horizon_client::android_ui_theme::motion::launcher_animations_disabled()
-                })
-                || (self.catalog.page == Page::Skins && self.wardrobe.is_animating())
-                || self
-                    .feedback
-                    .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280))
-            {
-                16
-            } else {
-                33
-            };
-            events.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(frame_ms),
-            ));
-        }
+            50
+        };
+        events.set_control_flow(ControlFlow::WaitUntil(
+            Instant::now() + Duration::from_millis(frame_ms),
+        ));
     }
     fn exiting(&mut self, events: &ActiveEventLoop) {
         if let Some(game) = &mut self.game {

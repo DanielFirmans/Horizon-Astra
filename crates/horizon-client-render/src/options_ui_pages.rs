@@ -139,6 +139,17 @@ impl OptionsUi {
             ),
             Row::Buttons(agent, Some(self.extra_button(s, crate::extras::Item::NoAi))),
         ];
+        #[cfg(target_os = "android")]
+        rows.push(Row::Buttons(
+            button(
+                0.0,
+                0.0,
+                150.0,
+                Text::literal(lang::get("Shader Packs...")),
+                Act::Push(Page::ShaderPacks),
+            ),
+            None,
+        ));
         self.added_entries(&mut rows);
         rows
     }
