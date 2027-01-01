@@ -1833,6 +1833,17 @@ impl Game<'_> {
                 || (o.port.focused && o.view == View::Options)
         })
     }
+    #[cfg(target_os = "android")]
+    pub(super) fn world_options_focused_value(&self) -> Option<String> {
+        let o = self.world_options.as_ref()?;
+        if let Some(rules) = o.rules.as_ref().filter(|r| r.typing()) {
+            return rules.focused_value();
+        }
+        if o.port.focused && o.view == View::Options {
+            return Some(o.port.value.clone());
+        }
+        None
+    }
     /// Digits typed into the port field (the keyboard, or a controller's
     /// on-screen keyboard), and its backspace.
     pub(super) fn world_options_text(&mut self, text: Option<&str>) {

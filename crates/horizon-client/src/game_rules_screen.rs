@@ -365,6 +365,18 @@ impl RulesScreen {
     pub fn typing(&self) -> bool {
         !self.confirm && (self.search.focused || self.numbers.iter().any(|(_, b)| b.focused))
     }
+    pub fn focused_value(&self) -> Option<String> {
+        if self.confirm {
+            return None;
+        }
+        if self.search.focused {
+            return Some(self.search.value.clone());
+        }
+        self.numbers
+            .iter()
+            .find(|(_, b)| b.focused)
+            .map(|(_, b)| b.value.clone())
+    }
 
     /// A left click; Some when the screen closes.
     pub fn click(

@@ -28,6 +28,7 @@ unsafe extern "C" {
 }
 enum Command {
     Show(String, bool, bool),
+    SetText(String),
     Hide,
     Poll,
     Capture(bool),
@@ -566,6 +567,26 @@ impl Ui {
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = text;
                 self.ready.store(true, Ordering::Release);
             }
+            Command::SetText(text) => {
+                let s = JObject::from(env.new_string(&text)?);
+                env.call_method(
+                    &self.edit,
+                    "setText",
+                    "(Ljava/lang/CharSequence;)V",
+                    &[JValue::Object(&s)],
+                )?;
+                env.call_method(
+                    &self.edit,
+                    "setSelection",
+                    "(I)V",
+                    &[JValue::Int(text.encode_utf16().count() as i32)],
+                )?;
+                *self
+                    .text
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = text;
+                self.ready.store(true, Ordering::Release);
+            }
             Command::Hide => {
                 *self
                     .keyboard_request
@@ -587,6 +608,9 @@ impl Ui {
             Command::Poll => {
                 self.polling.store(false, Ordering::Release);
                 self.try_show_keyboard(env)?;
+                if !self.ready.load(Ordering::Acquire) {
+                    return Ok(());
+                }
                 let editable = env
                     .call_method(&self.edit, "getText", "()Landroid/text/Editable;", &[])?
                     .l()?;
@@ -806,6 +830,19 @@ fn show_mode(text: &str, secret: bool, multiline: bool) -> bool {
         false
     }
 }
+pub fn set_text(text: &str) -> bool {
+    if let Some(ui) = UI.get().filter(|ui| !ui.failed.load(Ordering::Acquire)) {
+        if !ui.active.load(Ordering::Acquire) {
+            return false;
+        }
+        // Prevent any in-flight Poll from overwriting the newly synced buffer.
+        ui.ready.store(false, Ordering::Release);
+        ui.enqueue(Command::SetText(text.into()));
+        true
+    } else {
+        false
+    }
+}
 pub fn hide() {
     winit::platform::android::set_native_text_input_active(false);
     if let Some(ui) = UI.get() {
@@ -925,4 +962,19 @@ pub fn take_enter() -> bool {
 #[unsafe(export_name = "Java_dev_horizon_android_HorizonActivity_nativeImeSend")]
 pub extern "system" fn native_ime_send(_env: JNIEnv<'_>, _this: JObject<'_>) {
     PENDING_ENTER.store(true, Ordering::Release);
+}
+
+static PENDING_BACKSPACE: AtomicBool = AtomicBool::new(false);
+
+pub fn clear_backspace() {
+    PENDING_BACKSPACE.store(false, Ordering::Release);
+}
+
+pub fn take_backspace() -> bool {
+    PENDING_BACKSPACE.swap(false, Ordering::AcqRel)
+}
+
+#[unsafe(export_name = "Java_dev_horizon_android_HorizonActivity_nativeImeBackspace")]
+pub extern "system" fn native_ime_backspace(_env: JNIEnv<'_>, _this: JObject<'_>) {
+    PENDING_BACKSPACE.store(true, Ordering::Release);
 }

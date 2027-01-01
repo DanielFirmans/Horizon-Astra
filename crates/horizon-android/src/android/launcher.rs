@@ -387,7 +387,7 @@ impl Launcher {
         self.configure_screen();
         horizon_client::android_ui_theme::set_android_dpi(crate::platform::display_density());
         horizon_client::android_ui_theme::set_ui_scale_percent(self.catalog.config.ui_scale_percent);
-        crate::display::set_scale(self.catalog.config.render_scale);
+        crate::display::set_scale(crate::display::surface_scale(self.catalog.config.render_scale));
         horizon_client::android_runtime::configure_gpu(false);
         if let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) {
             if let Some(size) = crate::display::prepare(window)? {
@@ -716,6 +716,7 @@ impl Launcher {
                 adreno_split_solid: self.catalog.config.adreno_split_solid,
                 vulkan_early_depth: self.catalog.config.vulkan_early_depth,
                 adreno_flat_draws: self.catalog.config.adreno_flat_draws,
+                bedrock_break_sync: self.catalog.config.bedrock_break_sync,
             };
             crate::document_store::set_game_active(true);
             self.release_launcher_memory();

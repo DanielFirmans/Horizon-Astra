@@ -180,6 +180,13 @@ impl Game<'_> {
                     .is_some_and(Option::is_some)
             })
     }
+    /// Current text of the focused dialog input, for Android IME sync.
+    #[cfg(target_os = "android")]
+    pub(super) fn dialog_focused_value(&self) -> Option<String> {
+        let o = self.dialogs.open.as_ref()?;
+        let field = o.fields.get(o.focus?)?.as_ref()?;
+        Some(field.value())
+    }
 
     /// `showDialog`: the dialog replaces an open one (and a waiting screen);
     /// under the warning screen, it is what Back returns to.

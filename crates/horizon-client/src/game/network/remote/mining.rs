@@ -82,7 +82,7 @@ impl Game<'_> {
             let seq = self.next_sequence();
             // DebugStickItem.canDestroyBlock never lets the client break the
             // block; the server only selects the property on this START.
-            if !debug_stick {
+            if !debug_stick && !(cfg!(target_os = "android") && horizon_client_render::android_runtime::bedrock_break_sync()) {
                 self.predict_break(hit.pos, state, seq);
             }
             self.send(S::PlayerAction(play::PlayerAction {
@@ -152,7 +152,7 @@ impl Game<'_> {
             self.predict_redstone_ore_lit(hit.pos, state, seq);
             if progress >= 1.0 {
                 // startDestroyBlock: instant survival breaks have no destroy delay.
-                if !debug_stick {
+                if !debug_stick && !(cfg!(target_os = "android") && horizon_client_render::android_runtime::bedrock_break_sync()) {
                     // The break removes the state attack just lit: its sound,
                     // particles and block-change event start from lit, not from
                     // the unlit state captured above.
@@ -191,7 +191,7 @@ impl Game<'_> {
             let seq = self.next_sequence();
             // DebugStickItem.canDestroyBlock: the server selects the property
             // and sends the block update instead; never predict a break.
-            if !debug_stick {
+            if !debug_stick && !(cfg!(target_os = "android") && horizon_client_render::android_runtime::bedrock_break_sync()) {
                 self.predict_break(pos, state, seq);
             }
             self.send(S::PlayerAction(play::PlayerAction {

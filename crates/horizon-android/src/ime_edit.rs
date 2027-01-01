@@ -11,6 +11,9 @@ pub fn editor_changes(old: &str, new: &str, multiline: bool) -> Vec<Output> {
     if !multiline && new.ends_with('\n') {
         if let Some(Output::Text(text)) = out.last_mut() {
             text.pop();
+            if text.is_empty() {
+                out.pop();
+            }
         }
         out.push(Output::Enter);
     }

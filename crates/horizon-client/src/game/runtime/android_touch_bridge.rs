@@ -273,6 +273,37 @@ impl Game<'_> {
     }
 
     fn android_focused_initial_text(&mut self) -> String {
+        if self.dialog_open()
+            && let Some(v) = self.dialog_focused_value()
+        {
+            return v;
+        }
+        if let Some(edit) = self.sign_edit.as_ref() {
+            return edit.value();
+        }
+        if let Some(super::books::BookScreen::Edit {
+            signing,
+            title_edit,
+            page_edit,
+            ..
+        }) = self.book.as_ref()
+        {
+            return if *signing {
+                title_edit.value.clone()
+            } else {
+                page_edit.value.clone()
+            };
+        }
+        if self.screen == Screen::BlockEditor
+            && let Some(v) = self.block_editor.as_mut().and_then(|s| s.focused_value())
+        {
+            return v;
+        }
+        if self.screen == Screen::WorldOptions
+            && let Some(v) = self.world_options_focused_value()
+        {
+            return v;
+        }
         if let Some(edit) = self.focused_text_edit(None) {
             return edit.value;
         }
@@ -2928,8 +2959,8 @@ impl Game<'_> {
                             let initial = self.android_focused_initial_text();
                             let is_multiline = matches!(
                                 self.book,
-                                Some(super::books::BookScreen::Edit { .. })
-                            ) || self.sign_edit.is_some();
+                                Some(super::books::BookScreen::Edit { signing: false, .. })
+                            ) || self.dialog_typing_lines();
                             if is_multiline {
                                 horizon_client_render::android_runtime::ime_show_multiline(
                                     &initial,
@@ -3309,11 +3340,16 @@ impl Game<'_> {
                 if !self.pad_in_menu() && self.player.is_some() {
                     self.open_chat_method("");
                 }
-                let initial = self
-                    .focused_text_edit(None)
-                    .map(|e| e.value)
-                    .unwrap_or_default();
-                horizon_client_render::android_runtime::ime_show(&initial);
+                let initial = self.android_focused_initial_text();
+                let is_multiline = matches!(
+                    self.book,
+                    Some(super::books::BookScreen::Edit { signing: false, .. })
+                ) || self.dialog_typing_lines();
+                if is_multiline {
+                    horizon_client_render::android_runtime::ime_show_multiline(&initial);
+                } else {
+                    horizon_client_render::android_runtime::ime_show(&initial);
+                }
                 self.ime_allowed = true;
             }
             InGameMenuAction::TriggerKey(key) => {

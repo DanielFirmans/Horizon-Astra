@@ -53,6 +53,17 @@ pub fn set_scale(scale: RenderScale) {
     REQUESTED_SCALE.store(scale.percent(), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Keep the Android swapchain/GUI at 100% for scales >= 50% so GUI Scale 4 & 5
+/// stay available and only the 3D world scales via `horizon.resolution_scale`.
+/// Below 50%, fall back to swapchain buffer scaling.
+pub fn surface_scale(scale: RenderScale) -> RenderScale {
+    if scale.percent() >= 50 {
+        RenderScale::new(100)
+    } else {
+        scale
+    }
+}
+
 #[cfg(target_os = "android")]
 horizon_core::horizon_tls! {
     static LAST_BOUNDS_GEOMETRY: std::cell::Cell<(u32, u32, i32)> =

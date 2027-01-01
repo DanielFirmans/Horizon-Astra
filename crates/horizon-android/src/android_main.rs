@@ -258,6 +258,7 @@ fn android_main(app: AndroidApp) {
     crate::official_install::configure_download_cache_dir(cache);
     horizon_client::android_runtime::install_open_url(platform::open_url);
     horizon_client::android_runtime::install_ime_multiline(platform::show_multiline);
+    horizon_client::android_runtime::install_ime_set_text(platform::set_text);
     horizon_client::android_runtime::install_open_documents(platform::open_documents);
     horizon_client::android_runtime::install_poll_gamepads(platform::poll_gamepad_connections);
     horizon_client::android_runtime::install_diagnostics(

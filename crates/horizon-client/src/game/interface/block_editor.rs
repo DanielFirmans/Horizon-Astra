@@ -173,6 +173,12 @@ impl BlockEditScreen {
     pub(super) fn text_focused(&self) -> bool {
         self.focus.is_some()
     }
+    /// Current text of the focused edit box, for Android IME sync.
+    #[cfg(target_os = "android")]
+    pub(super) fn focused_value(&mut self) -> Option<String> {
+        let idx = self.focus?;
+        self.editor.edits().get(idx).map(|e| e.value.clone())
+    }
 }
 
 /// `WidgetTooltipHolder.refreshTooltipForNextRenderPass`: hovering or keyboard focus shows it.

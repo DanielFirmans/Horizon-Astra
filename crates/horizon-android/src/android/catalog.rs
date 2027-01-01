@@ -115,6 +115,8 @@ pub struct Config {
     pub theme: horizon_client::android_ui_theme::LauncherThemeConfig,
     #[serde(default = "default_page_size")]
     pub catalog_page_size: usize,
+    #[serde(default)]
+    pub bedrock_break_sync: bool,
 }
 
 fn default_true() -> bool {
@@ -181,6 +183,7 @@ impl Default for Config {
             max_fps_unlocked_v3: true,
             theme: horizon_client::android_ui_theme::LauncherThemeConfig::default(),
             catalog_page_size: CATALOG_PAGE_SIZE,
+            bedrock_break_sync: false,
         }
     }
 }
@@ -389,11 +392,13 @@ impl Config {
                 settings.file.set("preferredGraphicsBackend", horizon_client::options_file::V::Str("vulkan".into()));
             }
         }
+        let pct = self.render_scale.percent().clamp(25, 100);
+        settings.horizon.resolution_scale = if pct >= 50 { pct } else { 100 };
         settings.save(&options_path);
         let touch_path = game.join("horizon-touch.json");
         let mut touch_cfg = horizon_client::android_touch::Settings::load_from(&touch_path);
         touch_cfg.disable_game_animations = self.disable_game_animations;
-        touch_cfg.resolution_scale_percent = self.render_scale.percent().clamp(25, 100);
+        touch_cfg.resolution_scale_percent = pct;
         touch_cfg.zero_latency_touch = self.zero_latency_touch;
         let _ = touch_cfg.save_to(&touch_path);
     }
@@ -2932,7 +2937,7 @@ impl Catalog {
                     match crate::display::RenderScale::parse(&self.render_scale_text) {
                         Ok(scale) => {
                             self.config.render_scale = scale;
-                            crate::display::set_scale(scale);
+                            crate::display::set_scale(crate::display::surface_scale(scale));
                         }
                         Err(error) => {
                             self.status = error.into();

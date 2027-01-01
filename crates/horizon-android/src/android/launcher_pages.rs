@@ -388,6 +388,7 @@ pub(super) enum Action {
     ToggleAdrenoSplitSolid,
     ToggleVulkanEarlyDepth,
     ToggleAdrenoFlatDraws,
+    ToggleBedrockBreakSync,
     // Controls & Control Editor actions
     OpenControlEditor,
     CloseControlEditor,
@@ -6621,7 +6622,7 @@ impl Launcher {
             }
             SettingsCategory::Experimental => {
                 let c = &self.catalog.config;
-                let count = 9;
+                let count = 13;
                 let max_scroll = (count as f32 * step_y - (list_bottom - list_top)).max(0.0);
                 self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
                 self.list_view = Some([list_top, list_bottom, max_scroll]);
@@ -6636,7 +6637,7 @@ impl Launcher {
                     "Balanced Default"
                 };
 
-                let rows: [(&str, &str, SettingControl<'_>); 12] = [
+                let rows: [(&str, &str, SettingControl<'_>); 13] = [
                     (
                         "PERFORMANCE PROFILES & GPU PIPELINE",
                         "Hardware-tuned presets for Mali-G52 / Adreno GPUs and high-refresh displays",
@@ -6689,6 +6690,11 @@ impl Launcher {
                         "Adreno Flat Terrain Draws (Exp.)",
                         "Tests flat multi-draw terrain on Adreno Vulkan (OFF default; may save 3-13% GPU)",
                         SettingControl::Toggle(c.adreno_flat_draws, Action::ToggleAdrenoFlatDraws),
+                    ),
+                    (
+                        "Server Break Mode: Bedrock Sync",
+                        "ON = wait for server confirm (no ghost re-appear); OFF = Java instant predict",
+                        SettingControl::Toggle(c.bedrock_break_sync, Action::ToggleBedrockBreakSync),
                     ),
                     (
                         "Android ADPF Performance Hints",
@@ -7138,9 +7144,9 @@ impl Launcher {
                 let scale = crate::display::RenderScale::new(next_pct);
                 self.catalog.config.render_scale = scale;
                 let _ = self.catalog.config.save(&self.home);
-                crate::display::set_scale(scale);
+                crate::display::set_scale(crate::display::surface_scale(scale));
                 self.modify_game_settings(|s| {
-                    s.horizon.resolution_scale = next_pct;
+                    s.horizon.resolution_scale = if next_pct >= 50 { next_pct } else { 100 };
                 });
                 self.modify_touch_settings(|t| {
                     t.resolution_scale_percent = next_pct;
@@ -7348,6 +7354,19 @@ impl Launcher {
                     "Adreno Flat Terrain Draws ON (experimental; restart game)."
                 } else {
                     "Adreno Flat Terrain Draws OFF (standard draws; restart game)."
+                }
+                .into();
+            }
+            Some(Action::ToggleBedrockBreakSync) => {
+                self.catalog.config.bedrock_break_sync = !self.catalog.config.bedrock_break_sync;
+                self.catalog.config.save(&self.home)?;
+                horizon_client::android_runtime::configure_bedrock_break_sync(
+                    self.catalog.config.bedrock_break_sync,
+                );
+                self.catalog.status = if self.catalog.config.bedrock_break_sync {
+                    "Server Break Mode: Bedrock Sync (waits for server confirm; no flicker)."
+                } else {
+                    "Server Break Mode: Java Predict (instant local break prediction)."
                 }
                 .into();
             }
@@ -8072,10 +8091,18 @@ impl Launcher {
             Some(Action::Renderer) => self.open_chooser(chooser::Kind::Renderer),
             Some(Action::RenderScale) => self.open_chooser(chooser::Kind::RenderScale),
             Some(Action::ChooseRenderScale(scale)) => {
+                let pct = scale.percent().clamp(25, 100);
+                let scale = crate::display::RenderScale::new(pct);
                 self.catalog.config.render_scale = scale;
                 self.catalog.config.save(&self.home)?;
                 self.chooser = None;
-                crate::display::set_scale(scale);
+                crate::display::set_scale(crate::display::surface_scale(scale));
+                self.modify_game_settings(|s| {
+                    s.horizon.resolution_scale = if pct >= 50 { pct } else { 100 };
+                });
+                self.modify_touch_settings(|t| {
+                    t.resolution_scale_percent = pct;
+                });
             }
             Some(Action::Orientation) => self.open_chooser(chooser::Kind::Orientation),
             Some(Action::InputHost) => self.open_chooser(chooser::Kind::InputHost),
@@ -8761,9 +8788,9 @@ impl Launcher {
                 let scale = crate::display::RenderScale::new(next_pct);
                 self.catalog.config.render_scale = scale;
                 let _ = self.catalog.config.save(&self.home);
-                crate::display::set_scale(scale);
+                crate::display::set_scale(crate::display::surface_scale(scale));
                 self.modify_game_settings(|s| {
-                    s.horizon.resolution_scale = next_pct;
+                    s.horizon.resolution_scale = if next_pct >= 50 { next_pct } else { 100 };
                 });
                 self.modify_touch_settings(|ts| {
                     ts.resolution_scale_percent = next_pct;

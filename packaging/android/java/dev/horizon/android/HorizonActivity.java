@@ -26,6 +26,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
     private native void nativeDisplayRotationChanged(int rotation);
     private native void nativeInputDevicesChanged();
     private native void nativeImeSend();
+    private native void nativeImeBackspace();
 
     public void setImmersiveEnabled(boolean enabled) {
         this.immersiveEnabled = enabled;
@@ -41,12 +42,31 @@ public final class HorizonActivity extends android.app.NativeActivity {
                         actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND
                             || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
                             || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_GO
+                            || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
                             || (event != null
                                 && event.getAction() == android.view.KeyEvent.ACTION_DOWN
                                 && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER);
                     if (isSend) {
                         try {
                             nativeImeSend();
+                        } catch (Throwable ignored) {}
+                        return true;
+                    }
+                    return false;
+                }
+            });
+        edit.setOnKeyListener(
+            new android.view.View.OnKeyListener() {
+                @Override
+                public boolean onKey(
+                    android.view.View v, int keyCode, android.view.KeyEvent event) {
+                    if (keyCode == android.view.KeyEvent.KEYCODE_DEL
+                        && event != null
+                        && event.getAction() == android.view.KeyEvent.ACTION_DOWN
+                        && v instanceof android.widget.TextView
+                        && ((android.widget.TextView) v).getText().length() == 0) {
+                        try {
+                            nativeImeBackspace();
                         } catch (Throwable ignored) {}
                         return true;
                     }

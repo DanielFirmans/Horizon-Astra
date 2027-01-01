@@ -33,6 +33,13 @@ pub(super) struct SignEditor {
     lines: [String; 4],
 }
 
+impl SignEditor {
+    #[cfg(target_os = "android")]
+    pub(super) fn value(&self) -> String {
+        self.edit.value.clone()
+    }
+}
+
 fn sign_box() -> EditBox {
     let mut edit = EditBox::new(0.0, 0.0, 90.0, 9.0);
     edit.bordered = false;
@@ -878,6 +885,10 @@ impl Game<'_> {
         };
         if let Some(edit) = self.sign_edit.as_mut() {
             edit.edit.set_value(&text);
+        }
+        #[cfg(target_os = "android")]
+        if self.ime_allowed {
+            horizon_client_render::android_runtime::ime_set_text(&text);
         }
     }
     /// The box's text onto the editor's lines and the sign

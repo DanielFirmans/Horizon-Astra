@@ -306,6 +306,24 @@ pub fn ime_show_multiline(text: &str) {
     }
 }
 
+static IME_SET_TEXT: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+pub fn install_ime_set_text(hook: fn(&str)) {
+    let _ = IME_SET_TEXT.set(hook);
+}
+pub fn ime_set_text(text: &str) {
+    if let Some(hook) = IME_SET_TEXT.get() {
+        hook(text);
+    }
+}
+
+static BEDROCK_BREAK_SYNC: AtomicBool = AtomicBool::new(false);
+pub fn configure_bedrock_break_sync(enabled: bool) {
+    BEDROCK_BREAK_SYNC.store(enabled, Ordering::Relaxed);
+}
+pub fn bedrock_break_sync() -> bool {
+    BEDROCK_BREAK_SYNC.load(Ordering::Relaxed)
+}
+
 static OPEN_DOCUMENTS: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
 pub fn install_open_documents(hook: fn(&str) -> bool) {
     let _ = OPEN_DOCUMENTS.set(hook);

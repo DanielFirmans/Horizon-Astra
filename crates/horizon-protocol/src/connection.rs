@@ -254,7 +254,7 @@ fn configure_stream(stream: &TcpStream) -> Result<()> {
     #[cfg(not(any(target_os = "windows", target_os = "openbsd")))]
     let keepalive = keepalive.with_retries(3);
     let _ = sock.set_tcp_keepalive(&keepalive);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let _ = sock.set_quickack(true);
     }

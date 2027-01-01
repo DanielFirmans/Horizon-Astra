@@ -15,6 +15,7 @@ pub(crate) struct LaunchRequest {
     pub adreno_split_solid: bool,
     pub vulkan_early_depth: bool,
     pub adreno_flat_draws: bool,
+    pub bedrock_break_sync: bool,
 }
 impl LaunchRequest {
     pub fn arguments(&self) -> Vec<String> {
@@ -130,6 +131,7 @@ pub(crate) fn start(
         request.vulkan_early_depth,
         request.adreno_flat_draws,
     );
+    horizon_client::android_runtime::configure_bedrock_break_sync(request.bedrock_break_sync);
     load_android_wasm_mods(&request);
     
     let result = horizon_client::game::android_game(request.arguments());
@@ -155,6 +157,7 @@ mod tests {
             adreno_split_solid: true,
             vulkan_early_depth: false,
             adreno_flat_draws: false,
+            bedrock_break_sync: false,
         }
     }
     #[test]

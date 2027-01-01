@@ -1091,6 +1091,10 @@ impl Game<'_> {
                 }
                 if *page != before {
                     page_edit.set_value(&pages[*page]);
+                    #[cfg(target_os = "android")]
+                    if self.ime_allowed {
+                        horizon_client_render::android_runtime::ime_set_text(&pages[*page]);
+                    }
                 }
             }
             Some(BookScreen::View {

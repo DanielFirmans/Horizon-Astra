@@ -632,6 +632,8 @@ pub fn capture_mouse(capture: bool) -> bool {
 }
 
 pub fn show_secret(text: &str) {
+    crate::native_ime::clear_enter();
+    crate::native_ime::clear_backspace();
     MULTILINE.with(|mode| mode.set(false));
     if crate::native_ime::show_secret(text) {
         EDIT.with(|e| *e.borrow_mut() = Some(text.into()));
@@ -644,8 +646,18 @@ pub fn show(text: &str) {
 pub fn show_multiline(text: &str) {
     show_editor(text, true);
 }
+pub fn set_text(text: &str) {
+    if crate::native_ime::set_text(text) {
+        EDIT.with(|e| {
+            if e.borrow().is_some() {
+                *e.borrow_mut() = Some(text.into());
+            }
+        });
+    }
+}
 fn show_editor(text: &str, multiline: bool) {
     crate::native_ime::clear_enter();
+    crate::native_ime::clear_backspace();
     MULTILINE.with(|mode| mode.set(multiline));
     let shown = if multiline {
         crate::native_ime::show_multiline(text)
@@ -660,11 +672,13 @@ fn show_editor(text: &str, multiline: bool) {
 }
 pub fn hide() {
     crate::native_ime::clear_enter();
+    crate::native_ime::clear_backspace();
     EDIT.with(|e| *e.borrow_mut() = None);
     crate::native_ime::hide();
 }
 
 pub fn poll() -> Vec<Output> {
+    let backspace = crate::native_ime::take_backspace();
     let enter = crate::native_ime::take_enter();
     let mut out = EDIT.with(|edit| {
         let mut edit = edit.borrow_mut();
@@ -682,6 +696,9 @@ pub fn poll() -> Vec<Output> {
         *old = new;
         out
     });
+    if backspace {
+        out.push(Output::Backspace);
+    }
     if enter {
         out.push(Output::Enter);
     }

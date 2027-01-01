@@ -181,7 +181,7 @@ impl Game<'_> {
         if self.prompt_open() && !self.dialog_open() {
             return;
         }
-        let allow_newline = matches!(self.book, Some(BookScreen::Edit { .. }))
+        let allow_newline = matches!(self.book, Some(BookScreen::Edit { signing: false, .. }))
             || self.dialog_typing_lines();
         let text: String = text
             .chars()
